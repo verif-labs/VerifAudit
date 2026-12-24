@@ -2,8 +2,9 @@
 
 Open-source auditing and verification toolkit for the VerifLabs ecosystem.
 
-**v0.1.0 — prototype, not independently audited.** The first adapter supports
-the current `parchis-audit-v2` export from Parchis. It uses the public
+**v0.1.0 — prototype, not independently audited.** Supports the current
+`parchis-audit-v2` export from Parchis and `verifdices-audit-v1` for arbitrary
+configured dice sessions. It uses the public
 [VerifCrypto](https://github.com/verif-labs/VerifCrypto) PyPI package, not the
 private Parchis, VerifDices or VerifRand servers, their source repositories,
 API keys or databases.
@@ -40,6 +41,42 @@ verifaudit --observed before.json parchis-audit.json
 Match success does not establish when the snapshot was saved. Observe the
 scheduled time with your own trusted clock before the beacon is available.
 
+## Verify arbitrary VerifDices sessions
+
+VerifDices exposes a ready session manifest and ordered history through its
+public GET endpoints. Create a self-contained audit envelope by collecting
+the manifest and **every history page from index 1**, for example for a
+session with up to 100 roll requests:
+
+```bash
+URL=http://localhost:8001
+ID=YOUR_SESSION_ID
+curl -fsS "$URL/api/v1/sessions/$ID" > session.json
+curl -fsS "$URL/api/v1/sessions/$ID/history?after=0&limit=100" > rolls.json
+jq -n --slurpfile session session.json --slurpfile rolls rolls.json \
+  '{format:"verifdices-audit-v1",session:$session[0],rolls:$rolls[0]}' > dice-audit.json
+verifaudit dice-audit.json
+```
+
+For longer histories, fetch further pages using the last roll index as
+`after` and concatenate them in order. Never silently omit a page. An
+optional `--observed committed.json` accepts the independently saved initial
+VerifDices session manifest. The same envelope works in the web interface.
+
+The explicit format lets VerifAudit select the verifier without guessing
+unknown JSON schemas. All configured dice (1–16) and ordered face arrays
+(1–256 positions) supported by the VerifDices v1 protocol are accepted, including
+D6, D20, repeated labels and arbitrary allowed JSON values. Each complete
+roll has one proof per die with exact committed bounds. A terminal pending
+roll's existing proofs are verified but excluded from the statistics.
+
+A valid VerifDices history establishes only dice-proof and sequence integrity;
+there is no application board, winner or game completion to verify. The
+report says `scope: "dice"`, `complete: false`; `roll_count` counts completed
+requests, whereas `statistics.total` counts individual verified dice outcomes.
+Use the application-specific audit (such as Parchis) for replay or
+`--require-complete`.
+
 ## Optional local browser interface
 
 ```bash
@@ -52,12 +89,19 @@ independently saved commitment snapshot, and click **Verify audit**. Reports
 include the individual verification checks, each player's verified roll
 count and the winner (if complete), and can be downloaded as JSON. The
 report also includes per-die and combined frequency tables, observed
-percentages and mean values compared with the fair-D6 expectation (16.67%
-per face, mean 3.5, expected count per face = total / 6). Statistics use
-only successfully verified faces, including opening rolls and tie-breaks,
-never moves or pending requests. Invalid reports have no statistics; valid
-incomplete histories are explicitly labeled. Zero-roll dice have null observed
-percentages and mean.
+percentages and expected frequencies calculated from the committed face
+array of each die. Repeated labels are grouped: for `["red","red","blue"]`,
+red is expected 2/3 of the time and blue 1/3. JSON labels are compared
+canonically (so `1`, `"1"` and `true` remain distinct). Numeric means are
+reported only when every configured label is an integer; boolean, string
+and mixed/structured dice have no numeric mean. Individual position counts
+are also included in the JSON report. Dice are pooled only when their
+theoretical outcome distributions match.
+
+Statistics use only successfully verified completed outcomes, including
+Parchis opening rolls and tie-breaks, never moves or pending requests.
+Invalid reports have no statistics; valid incomplete histories are explicitly
+labeled. Zero-roll dice have null observed percentages and mean.
 
 The UI and CLI use exactly the same Python verification engine. Crypto runs
 in the VerifAudit process, not in JavaScript: when run locally, all audit
@@ -84,18 +128,21 @@ anonymous Internet traffic; add authentication/rate limits before hosting.
 
 ## What is verified
 
-- Audit format, player seat order and one D6 session per player.
+- Audit format and committed configuration; for Parchis, player seat order and one D6 session per player.
 - Configuration-derived VerifDices session IDs, committed public keys and
   receipts, independent player keys, and consistency of commitments.
 - Pinned drand chain signatures, beacon round and randomness digest.
-- Each VRF proof, bound to the committed anchor, draw index and bounds;
-  deterministic mapping to the stated die face.
-- Contiguous per-player indices, with no gaps, duplicates or reordering
+- Each VRF proof, bound to the committed anchor, draw index and actual face-array bounds;
+  deterministic mapping to the stated die label.
+- Contiguous per-player/session indices, with no gaps, duplicates or reordering
   in the supplied export.
-- Independent replay from the initial game state: opening/tie-breaks,
+- For Parchis, independent replay from the initial game state: opening/tie-breaks,
   turns, automatic and manual moves, safe squares, barriers, capture and goal
   bonuses, three-six penalty, final positions and winner.
 - Pending roll metadata and consistency of the optional observed commitments.
+
+The public wire-protocol models and validators follow the VerifDices v1 specification;
+VerifCrypto performs the cryptographic verification.
 
 The isolated rules adapter is the deterministic, Apache-2.0 Parchis rules
 implementation corresponding to the current Parchis audit format (source
@@ -121,7 +168,8 @@ proofs of fairness.
 
 `verifaudit.core` dispatches by the audit's explicit format identifier to an
 application-specific adapter. Each adapter validates the format, commitments,
-beacons, rolls and application replay and produces a common structured report.
+beacons and rolls, and may optionally replay application rules. It produces
+a common structured report.
 Add new format adapters without introducing dependencies on private services.
 
 ```python

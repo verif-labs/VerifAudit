@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 const limit = 16 * 1024 * 1024;
 const labels = {
-  input: "Read audit file", format: "Audit format and players", commitments: "Independent dice commitments",
+  input: "Read audit file", format: "Audit format and configuration", commitments: "Independent dice commitments",
   observation: "Saved commitment snapshot", beacons: "drand beacon signatures",
   rolls: "Cryptographic rolls and sequence", game: "Game rules and final state"
 };
@@ -38,59 +38,79 @@ drop.addEventListener("drop", event => {
 const decimal = new Intl.NumberFormat(undefined, {minimumFractionDigits:2, maximumFractionDigits:2});
 const integer = new Intl.NumberFormat(undefined, {maximumFractionDigits:0});
 const number = value => value === null ? "—" : decimal.format(value);
-function statisticCard(die, title, color) {
+function faceLabel(value) {
+  // JSON notation keeps e.g. the number 1, the string "1", and true distinct.
+  return JSON.stringify(value);
+}
+function statisticCard(die, title, color, overall = false) {
   const card = make("article", undefined, "dice-card");
   if (["yellow","red","blue","green"].includes(color)) card.classList.add(color);
-  if (!color) card.classList.add("overall");
+  if (overall) card.classList.add("overall");
   const heading = make("div", undefined, "dice-heading");
   const name = make("h3", title);
   const dot = make("span", undefined, "player-dot");
   dot.setAttribute("aria-hidden", "true");
   if (["yellow","red","blue","green"].includes(color)) dot.classList.add(color);
   name.prepend(dot);
-  heading.append(name, make("strong", integer.format(die.total) + " rolls", "dice-total"));
+  heading.append(name, make("strong", integer.format(die.total) + (die.total === 1 ? " roll" : " rolls"), "dice-total"));
   card.append(heading);
   const meta = make("div", undefined, "dice-meta");
-  meta.append(make("span", "Mean: " + number(die.mean)), make("span", "Expected count per face: " + number(die.expected_count)));
+  if (!overall) meta.append(make("span", integer.format(die.sides) + (die.sides === 1 ? " face position" : " face positions")));
+  if (die.expected_mean !== null) {
+    meta.append(make("span", "Mean: " + number(die.mean)), make("span", "Expected mean: " + number(die.expected_mean)));
+  }
   card.append(meta);
   const table = make("table", undefined, "dice-table");
   const thead = make("thead"), hr = make("tr");
-  for (const label of ["Face", "Count", "Frequency"]) {
+  for (const label of ["Value", "Count", "Frequency", "Expected"]) {
     const th = make("th", label); th.scope = "col"; hr.append(th);
   }
   thead.append(hr); table.append(thead);
   const tbody = make("tbody");
   for (const face of die.faces) {
     const row = make("tr");
-    const th = make("th", String(face.face)); th.scope = "row";
+    const label = faceLabel(face.face);
+    const th = make("th", label); th.scope = "row";
+    if (face.slots > 1 && !overall) th.append(make("small", face.slots + " positions", "face-slots"));
     row.append(th, make("td", integer.format(face.count)));
     const share = make("td", undefined, "share-cell");
     const frequency = make("div", undefined, "frequency");
     const track = make("div", undefined, "frequency-track");
     const bar = make("progress");
     bar.max = 100; bar.value = face.percent ?? 0;
-    bar.setAttribute("aria-label", "Face " + face.face + " observed frequency");
-    track.append(bar);
+    bar.setAttribute("aria-label", "Value " + label + " observed frequency");
+    const marker = make("span", undefined, "expected-marker");
+    marker.style.left = Math.min(99.5, face.expected_percent) + "%";
+    marker.setAttribute("aria-hidden", "true");
+    track.append(bar, marker);
     frequency.append(track, make("span", face.percent === null ? "—" : number(face.percent) + "%", "percentage"));
-    share.append(frequency); row.append(share); tbody.append(row);
+    share.append(frequency); row.append(share);
+    const expected = make("td", undefined, "expected-cell");
+    expected.append(make("span", number(face.expected_percent) + "%"), make("small", number(face.expected_count) + " rolls"));
+    row.append(expected); tbody.append(row);
   }
   table.append(tbody); card.append(table);
   return card;
 }
-function renderStatistics(stats, players, complete) {
+function renderStatistics(stats, players, complete, scope, rollCount) {
   const section = $("statistics-section"), grid = $("statistics-grid");
   grid.replaceChildren();
   section.hidden = !stats;
   if (!stats) return;
+  $("expected-percent-block").hidden = stats.expected_percent === null;
+  $("expected-mean-block").hidden = stats.expected_mean === null;
   $("expected-percent").textContent = number(stats.expected_percent) + "%";
   $("expected-mean").textContent = number(stats.expected_mean);
-  $("statistics-scope").textContent = (complete ? "Complete game" : "Verified history so far") +
-    " · " + integer.format(stats.total) + " verified rolls, including opening rolls and tie-breaks.";
+  $("statistics-scope").textContent = scope === "dice"
+    ? integer.format(stats.total) + " verified outcomes across " + integer.format(rollCount) + " completed roll requests."
+    : (complete ? "Complete game" : "Verified history so far") +
+      " · " + integer.format(stats.total) + " verified rolls, including opening rolls and tie-breaks.";
+  if (!stats.overall && stats.dice.length > 1) $("statistics-scope").textContent += " Combined statistics omitted: the dice have different theoretical distributions.";
   for (const die of stats.dice) {
     const player = players.find(p => p.color === die.color);
-    grid.append(statisticCard(die, player ? player.name : die.color, die.color));
+    grid.append(statisticCard(die, player ? player.name : die.label || die.id, die.color));
   }
-  if (stats.overall) grid.append(statisticCard(stats.overall, "All dice combined", null));
+  if (stats.overall) grid.append(statisticCard(stats.overall, "All dice combined", null, true));
 }
 function display(report) {
   latestReport = report;
@@ -98,11 +118,12 @@ function display(report) {
   $("format").hidden = typeof report.format !== "string";
   $("format").textContent = report.format || "";
   const valid = report.verified === true, complete = valid && report.complete === true;
-  $("verdict").className = "verdict" + (valid ? complete ? "" : " partial" : " failed");
-  $("result-title").textContent = complete ? "Verified complete game" : valid ? "Verified incomplete history" : "Verification failed";
+  const diceOnly = report.scope === "dice";
+  $("verdict").className = "verdict" + (valid ? complete || diceOnly ? "" : " partial" : " failed");
+  $("result-title").textContent = complete ? "Verified complete game" : valid ? diceOnly ? "Verified dice history" : "Verified incomplete history" : "Verification failed";
   $("result-detail").textContent = complete ? "The provided game ended legally and its cryptographic proofs are valid." :
-    valid ? "The supplied history is consistent, but no completed game is proven." :
-    "At least one check failed. This file must not be treated as a verified game.";
+    valid ? diceOnly ? "The supplied dice history and individual proofs are valid. No application rules have been checked." : "The supplied history is consistent, but no completed game is proven." :
+    "At least one check failed. This file must not be treated as a verified audit.";
   $("overview").hidden = !valid;
   $("checks").replaceChildren();
   for (const check of report.checks || []) {
@@ -116,11 +137,13 @@ function display(report) {
     const players = report.players || [];
     const winner = players.find(p => p.color === report.winner);
     $("winner").textContent = winner ? winner.name : "Not decided";
-    $("rolls").textContent = Object.values(report.rolls || {}).reduce((a,b)=>a+b,0);
+    $("winner-block").hidden = diceOnly;
+    $("rolls-label").textContent = diceOnly ? "Completed roll requests" : "Verified rolls";
+    $("rolls").textContent = integer.format(report.roll_count);
     if (report.pending) $("result-detail").textContent += " A draw was pending.";
     if (report.observation_matched) $("result-detail").textContent += " The supplied commitment snapshot matches.";
   }
-  renderStatistics(valid ? report.statistics : null, report.players || [], complete);
+  renderStatistics(valid ? report.statistics : null, report.players || [], complete, report.scope, report.roll_count);
   $("download").hidden = false;
 }
 $("verify-form").addEventListener("submit", async event => {

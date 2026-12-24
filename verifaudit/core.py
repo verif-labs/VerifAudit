@@ -1,9 +1,10 @@
 """Format dispatch and truthful, step-level verification reports."""
 
 from verifaudit.adapters.parchis import ParchisAudit
+from verifaudit.adapters.verifdices import VerifDicesAudit
 from verifaudit.document import safe_message
 
-ADAPTERS = {ParchisAudit.format: ParchisAudit}
+ADAPTERS = {ParchisAudit.format: ParchisAudit, VerifDicesAudit.format: VerifDicesAudit}
 
 
 def verify_document(data: dict, observed: dict | None = None) -> dict:
@@ -14,6 +15,8 @@ def verify_document(data: dict, observed: dict | None = None) -> dict:
         "verified": False,
         "complete": False,
         "room": None,
+        "scope": None,
+        "roll_count": None,
         "rolls": {},
         "statistics": None,
         "players": [],
@@ -27,6 +30,7 @@ def verify_document(data: dict, observed: dict | None = None) -> dict:
         if not adapter_type:
             raise ValueError("Unsupported audit format")
         adapter = adapter_type(data, observed)
+        report["scope"] = adapter.scope
     except (ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
         report["checks"].append({"id": "format", "status": "failed", "error": safe_message(exc)})
         return report
@@ -36,8 +40,9 @@ def verify_document(data: dict, observed: dict | None = None) -> dict:
         ("commitments", adapter.verify_commitments),
         ("beacons", adapter.verify_beacons),
         ("rolls", adapter.verify_rolls),
-        ("game", adapter.replay),
     ]
+    if adapter.scope == "game":
+        stages.append(("game", adapter.replay))
     if observed is not None:
         stages.insert(2, ("observation", adapter.verify_observation))
 

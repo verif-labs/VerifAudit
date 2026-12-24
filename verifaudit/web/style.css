@@ -86,16 +86,21 @@ footer {max-width:1108px;width:100%;margin:0 auto;padding:10px 24px 30px;color:v
 .dice-table {width:100%;border-collapse:collapse;table-layout:fixed;font-size:.8rem;font-variant-numeric:tabular-nums}
 .dice-table th,.dice-table td {padding:8px 4px;border-bottom:1px solid var(--line);text-align:right}
 .dice-table thead th {font-size:.72rem;color:var(--muted);font-weight:550}
-.dice-table th:first-child {text-align:left;width:14%}.dice-table th:nth-child(2) {width:18%}
+.dice-table th:first-child {text-align:left;width:27%;overflow-wrap:anywhere}.dice-table th:nth-child(2) {width:12%}.dice-table th:nth-child(4) {width:23%}
 .dice-table tbody tr:last-child>* {border:0}
-.dice-table th:last-child,.dice-table td:last-child {padding-left:12px}
+.dice-table th:nth-child(3),.dice-table td:nth-child(3) {padding-left:8px}
+.expected-cell span,.expected-cell small,.face-slots {display:block}
+.expected-cell small,.face-slots {font-size:.68rem;color:var(--muted);font-weight:400}
+.expected-cell span {white-space:nowrap}
 .frequency {display:flex;align-items:center;gap:8px}
 .frequency-track {position:relative;min-width:15px;flex:1;display:grid;align-items:center}
-.frequency-track::after {content:"";position:absolute;left:16.6666667%;top:-2px;bottom:-2px;border-left:1.5px dashed var(--muted);pointer-events:none}
+.expected-marker {position:absolute;top:-2px;bottom:-2px;border-left:1.5px dashed var(--muted);pointer-events:none}
 .frequency progress {appearance:none;-webkit-appearance:none;width:100%;height:8px;border:0;border-radius:4px;background:var(--bg);color:var(--die-color);overflow:hidden}
 .frequency progress::-webkit-progress-bar {background:var(--bg)}
 .frequency progress::-webkit-progress-value {background:var(--die-color);border-radius:4px}
 .frequency progress::-moz-progress-bar {background:var(--die-color);border-radius:4px}
-.percentage {min-width:61px;text-align:right}
+.percentage {min-width:54px;text-align:right}
 .statistics-note {font-size:.8rem;margin:16px 0 0}
 @media (max-width:760px) {.statistics-grid {grid-template-columns:1fr}.dice-card.overall {grid-column:auto}.dice-card {padding:12px}.statistics-reference {gap:16px}}
+
+@media (max-width:760px) {.frequency {flex-direction:column;align-items:stretch;gap:4px}.frequency-track {width:100%;min-height:8px}.percentage {min-width:0}.dice-table th:first-child {width:27%}.dice-table th:nth-child(4) {width:28%}.dice-table th,.dice-table td{padding-left:2px;padding-right:2px}}

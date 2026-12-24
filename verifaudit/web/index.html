@@ -12,7 +12,7 @@
   <header class="topbar"><a href="/" class="brand"><span class="brand-mark" aria-hidden="true">✓</span> VerifAudit</a><a href="https://github.com/verif-labs/VerifAudit" target="_blank" rel="noopener noreferrer">Source code ↗</a></header>
   <main>
     <div class="intro">
-      <h1>Verify your game.</h1>
+      <h1>Verify your audit.</h1>
       <p>Independently check the cryptographic proofs and replay the recorded actions in a VerifLabs audit.</p>
     </div>
     <div class="layout">
@@ -41,11 +41,11 @@
         <div id="empty" class="empty">
           <span class="empty-symbol" aria-hidden="true">✓</span>
           <h3>No audit verified yet</h3>
-          <p>Choose an exported Parchis audit to check its commitments, random draws and game rules.</p>
+          <p>Choose a Parchis or VerifDices audit to check its commitments and random draws.</p>
         </div>
         <div id="report" hidden>
           <div id="verdict" class="verdict"><h3 id="result-title"></h3><p id="result-detail"></p></div>
-          <dl id="overview" class="overview" hidden><div><dt>Winner</dt><dd id="winner"></dd></div><div><dt>Verified rolls</dt><dd id="rolls"></dd></div></dl>
+          <dl id="overview" class="overview" hidden><div id="winner-block"><dt>Winner</dt><dd id="winner"></dd></div><div><dt id="rolls-label">Verified rolls</dt><dd id="rolls"></dd></div></dl>
           <ul id="checks" class="checks"></ul>
           <button type="button" class="secondary" id="download" hidden>Download report</button>
         </div>
@@ -54,12 +54,12 @@
     <section class="panel statistics-panel" id="statistics-section" hidden aria-labelledby="statistics-title">
       <div class="statistics-heading">
         <div><h2 id="statistics-title">Dice statistics</h2><p id="statistics-scope"></p></div>
-        <div class="statistics-reference"><span>Expected per face <strong id="expected-percent"></strong></span><span>Expected mean <strong id="expected-mean"></strong></span></div>
+        <div class="statistics-reference"><span id="expected-percent-block">Expected per label <strong id="expected-percent"></strong></span><span id="expected-mean-block">Expected mean <strong id="expected-mean"></strong></span></div>
       </div>
       <div class="statistics-grid" id="statistics-grid"></div>
-      <p class="statistics-note">The dotted line marks the theoretical frequency for a fair D6. These descriptive statistics alone do not prove fairness; the cryptographic checks above validate each recorded roll.</p>
+      <p class="statistics-note">The dashed line marks each outcome’s expected probability based on its committed face positions. Repeated labels have greater weight. These statistics describe the verified history; frequencies alone do not prove fairness.</p>
     </section>
-    <section class="limits"><h2>What this verification means</h2><p>A valid report proves that the provided history matches its cryptographic proofs and implemented rules. It does not prove that the operator never abandoned or withheld another game, nor that claimed commitment timestamps were independently observed. An administrator with the private VRF key can predict future draws after the beacon.</p></section>
+    <section class="limits"><h2>What this verification means</h2><p>A valid report proves that the provided history matches its cryptographic proofs and, for application audits, the implemented rules. It does not prove that the operator never abandoned or withheld another game, nor that claimed commitment timestamps were independently observed. An administrator with the private VRF key can predict future draws after the beacon.</p></section>
   </main>
   <footer>VerifLabs · VerifCrypto-powered verification <span>Prototype · Not independently audited</span></footer>
 </body>

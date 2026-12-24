@@ -1,26 +1,24 @@
 """Public verifier for parchis-audit-v2, with no private service dependency."""
 
-import hashlib
 import json
 import re
 
-from verifcrypto.session import (
-    SessionAnchor,
-    SessionDrawProof,
-    SessionDrawRequest,
-    SessionReceipt,
-    SessionRequest,
-    verify_session_anchor,
-    verify_session_proof,
-    verify_session_receipt,
-)
-
 from verifaudit.adapters import parchis_rules as rules
+from verifaudit.dice import ALGORITHM as ALGORITHM
+from verifaudit.dice import (
+    Configuration,
+    DiceSession,
+    Roll,
+    configuration_id,
+    match_manifest,
+    verify_anchors,
+    verify_commitments,
+    verify_roll,
+)
 from verifaudit.document import MAX_EVENTS
 from verifaudit.statistics import dice_statistics
 
 FACES = [1, 2, 3, 4, 5, 6]
-ALGORITHM = "verifdices-faces-v1"
 
 
 def require(condition, message):
@@ -37,65 +35,17 @@ def configuration(room, color):
 
 
 def session_id(config):
-    return hashlib.sha256(canonical({"algorithm": ALGORITHM, **config}).encode("ascii")).hexdigest()
-
-
-def manifest_receipt(manifest, config):
-    """Validate the VerifDices D6 manifest and the committed receipt."""
-    sid = session_id(config)
-    require(
-        manifest["id"] == sid and manifest["algorithm"] == ALGORITHM,
-        "Invalid dice session ID or algorithm",
-    )
-    require(
-        canonical(manifest["configuration"]) == canonical(config), "Incorrect dice configuration"
-    )
-    require(manifest["status"] in ("committed", "ready"), "Invalid dice session status")
-    require(
-        isinstance(manifest["dice"], list) and len(manifest["dice"]) == 1,
-        "Expected exactly one die",
-    )
-    require(type(manifest["round"]) is int and manifest["round"] >= 1, "Invalid drand round")
-    die = manifest["dice"][0]
-    require(type(die["position"]) is int and die["position"] == 0, "Invalid die position")
-    receipt = SessionReceipt.model_validate(die["receipt"])
-    expected = SessionRequest(context=f"verifdices:v1:{sid}:0", round=manifest["round"])
-    require(receipt.request == expected, "Receipt does not bind this die and round")
-    verify_session_receipt(receipt)
-    observed_at = die["observed_at_ms"]
-    require(
-        type(observed_at) is int and 0 <= observed_at < receipt.scheduled_at_ms,
-        "Invalid claimed commitment observation time",
-    )
-    if manifest["status"] == "ready":
-        require(die["anchor"] is not None, "Missing drand anchor")
-        anchor = SessionAnchor.model_validate(die["anchor"])
-        require(anchor.receipt == receipt, "Anchor receipt differs from committed receipt")
-    else:
-        require(die["anchor"] is None, "Unexpected anchor in unready session")
-    return receipt, observed_at
-
-
-def match_manifest(before, after, config):
-    a, ta = manifest_receipt(before, config)
-    b, tb = manifest_receipt(after, config)
-    require(a == b and ta == tb, "Dice commitment changed")
-    if before["dice"][0]["anchor"] is not None:
-        require(
-            canonical(before["dice"][0]["anchor"]) == canonical(after["dice"][0]["anchor"]),
-            "Dice anchor changed",
-        )
-    return b
+    return configuration_id(Configuration.model_validate(config))
 
 
 class ParchisAudit:
     format = "parchis-audit-v2"
+    scope = "game"
 
     def __init__(self, data, observed=None):
         self.data = data
         self.observed = observed
-        self.receipts = {}
-        self.anchors = {}
+        self.sessions = {}
         self.faces = {}
         self.counters = {}
         self.face_counts = {}
@@ -135,17 +85,20 @@ class ParchisAudit:
         keys = set()
         ids = set()
         for color in self.colors:
-            config = configuration(self.data["room"], color)
-            session = self.data["sessions"][color]
-            receipt = match_manifest(self.data["commitments"][color], session, config)
-            require(session["status"] == "ready", f"{color}: dice session is not ready")
+            config = Configuration.model_validate(configuration(self.data["room"], color))
+            session = DiceSession.model_validate(self.data["sessions"][color])
+            before = DiceSession.model_validate(self.data["commitments"][color])
+            require(session.configuration == config, "Incorrect dice configuration for Parchis")
+            verify_commitments(session)
+            match_manifest(before, session)
+            receipt = session.dice[0].receipt
             require(
                 receipt.public_key not in keys and receipt.id not in ids,
                 "Player dice are not independent",
             )
             keys.add(receipt.public_key)
             ids.add(receipt.id)
-            self.receipts[color] = receipt
+            self.sessions[color] = session
 
     def verify_observation(self):
         observed = self.observed
@@ -158,21 +111,20 @@ class ParchisAudit:
         )
         for color in self.colors:
             match_manifest(
-                observed["commitments"][color],
-                self.data["sessions"][color],
-                configuration(self.data["room"], color),
+                DiceSession.model_validate(observed["commitments"][color]),
+                self.sessions[color],
             )
 
     def verify_beacons(self):
-        for color in self.colors:
-            anchor = SessionAnchor.model_validate(self.data["sessions"][color]["dice"][0]["anchor"])
-            verify_session_anchor(anchor, self.receipts[color])
-            self.anchors[color] = anchor
+        for session in self.sessions.values():
+            verify_anchors(session)
 
     def verify_rolls(self):
         self.counters = dict.fromkeys(self.colors, 0)
-        self.face_counts = {color: [0] * len(FACES) for color in self.colors}
-        session_ids = {color: self.data["sessions"][color]["id"] for color in self.colors}
+        self.configurations = {
+            color: self.sessions[color].configuration.dice[0] for color in self.colors
+        }
+        self.face_counts = {color: [0] * len(faces) for color, faces in self.configurations.items()}
         for pos, event in enumerate(self.data["events"]):
             color = event["color"]
             require(color in self.counters, f"Event {pos + 1}: unknown player")
@@ -184,44 +136,17 @@ class ParchisAudit:
                 type(event["index"]) is int and event["index"] == index,
                 f"{color}: skipped, duplicate or reordered roll",
             )
-            roll = event["proof"]
+            roll = Roll.model_validate(event["proof"])
+            require(roll.status == "complete", "Roll is not complete")
+            (face_index,) = verify_roll(self.sessions[color], roll, index)
+            actual = self.configurations[color][face_index]
             require(
-                roll["session_id"] == session_ids[color]
-                and type(roll["roll"]) is int
-                and roll["roll"] == index
-                and roll["status"] == "complete",
-                f"{color}: wrong roll session, index or status",
-            )
-            require(
-                isinstance(roll["result"], list)
-                and len(roll["result"]) == 1
-                and type(roll["result"][0]) is int
-                and roll["result"][0] in FACES,
-                "Invalid die result",
-            )
-            require(
-                isinstance(roll["proofs"], list) and len(roll["proofs"]) == 1,
-                "Expected one proof per roll",
-            )
-            entry = roll["proofs"][0]
-            require(
-                type(entry["position"]) is int and entry["position"] == 0,
-                "Incorrect proof position",
-            )
-            proof = SessionDrawProof.model_validate(entry["proof"])
-            actual = (
-                verify_session_proof(
-                    proof, self.anchors[color], SessionDrawRequest(index=index, min=0, max=5)
-                )
-                + 1
-            )
-            require(
-                type(event["value"]) is int and actual == event["value"] == roll["result"][0],
+                type(event["value"]) is int and actual == event["value"],
                 f"{color}: reported face differs from cryptographic result",
             )
             self.counters[color] = index
             self.faces[pos] = actual
-            self.face_counts[color][actual - 1] += 1
+            self.face_counts[color][face_index] += 1
 
     def replay(self):
         game = rules.new_game(self.colors)
@@ -266,10 +191,14 @@ class ParchisAudit:
         self.game = game
 
     def summary(self):
+        stats = dice_statistics(self.configurations, self.face_counts)
+        for die in stats["dice"]:
+            die["color"] = die["id"]
         return {
             "room": self.data["room"],
             "rolls": self.counters,
-            "statistics": dice_statistics(self.face_counts),
+            "statistics": stats,
+            "roll_count": sum(self.counters.values()),
             "players": [{"color": p["color"], "name": p["name"]} for p in self.data["players"]],
             "winner": self.game["winner"],
             "complete": self.game["phase"] == "finished",
