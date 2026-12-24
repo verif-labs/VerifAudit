@@ -147,6 +147,7 @@ def document(audit):
 def failed(report, stage):
     assert not report["verified"]
     assert report["complete"] is False
+    assert report["statistics"] is None
     assert next(item for item in report["checks"] if item["id"] == stage)["status"] == "failed"
 
 
@@ -158,6 +159,48 @@ def test_valid_incomplete_and_saved_observation(document):
     assert report["winner"] is None
     assert sum(report["rolls"].values()) == 12
     assert all(check["status"] == "passed" for check in report["checks"])
+
+
+def test_statistics_from_verified_faces(document):
+    # A malicious export may contain a completely forged statistics summary.
+    document["statistics"] = {"total": 999999, "dice": []}
+    report = verify_document(document)
+    assert report["verified"]
+    stats = report["statistics"]
+    assert stats["total"] == 12
+    assert stats["expected_percent"] == pytest.approx(100 / 6)
+    assert stats["expected_mean"] == 3.5
+    rolls = [event for event in document["events"] if event["type"] == "roll"]
+    for die in stats["dice"]:
+        values = [event["value"] for event in rolls if event["color"] == die["color"]]
+        assert die["total"] == len(values) == report["rolls"][die["color"]]
+        assert die["expected_count"] == pytest.approx(len(values) / 6)
+        assert die["mean"] == pytest.approx(sum(values) / len(values))
+        assert [row["face"] for row in die["faces"]] == list(range(1, 7))
+        for row in die["faces"]:
+            assert row["count"] == values.count(row["face"])
+            assert row["percent"] == pytest.approx(100 * row["count"] / len(values))
+    overall = stats["overall"]
+    assert overall["total"] == len(rolls)
+    assert overall["mean"] == pytest.approx(sum(event["value"] for event in rolls) / len(rolls))
+    for row in overall["faces"]:
+        assert row["count"] == sum(event["value"] == row["face"] for event in rolls)
+        assert row["percent"] == pytest.approx(100 * row["count"] / len(rolls))
+
+
+@pytest.mark.parametrize("max_rolls", [0, 1])
+def test_statistics_zero_rolls(max_rolls):
+    report = verify_document(generate_audit(max_rolls=max_rolls, colors=list(rules.COLORS)))
+    assert report["verified"] and not report["complete"]
+    stats = report["statistics"]
+    assert stats["total"] == max_rolls
+    assert sum(die["total"] for die in stats["dice"]) == max_rolls
+    assert len(stats["dice"]) == 4
+    for die in [*stats["dice"], stats["overall"]]:
+        if die["total"] == 0:
+            assert die["mean"] is None and die["expected_count"] == 0
+            assert len(die["faces"]) == 6
+            assert all(row["count"] == 0 and row["percent"] is None for row in die["faces"])
 
 
 def test_wrong_observation(document):
@@ -255,6 +298,7 @@ def test_complete_real_proof_game():
     report = verify_document(data)
     assert report["verified"] and report["complete"]
     assert report["winner"] == data["game"]["winner"]
+    assert report["statistics"]["total"] == sum(report["rolls"].values())
 
 
 @pytest.mark.parametrize("data", ['{"format":"a","format":"b"}', '{"x":NaN}', "[]", "{"])
@@ -273,7 +317,8 @@ def test_cli_exit_codes(document, tmp_path, monkeypatch, capsys):
     path.write_text(json.dumps(document))
     monkeypatch.setattr("sys.argv", ["verifaudit", str(path)])
     assert main() == 0
-    assert json.loads(capsys.readouterr().out)["verified"]
+    result = json.loads(capsys.readouterr().out)
+    assert result["verified"] and result["statistics"]["total"] == 12
     monkeypatch.setattr("sys.argv", ["verifaudit", str(path), "--require-complete"])
     assert main() == 1
     assert json.loads(capsys.readouterr().out)["complete"] is False

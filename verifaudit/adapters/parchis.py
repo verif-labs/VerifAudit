@@ -17,6 +17,7 @@ from verifcrypto.session import (
 
 from verifaudit.adapters import parchis_rules as rules
 from verifaudit.document import MAX_EVENTS
+from verifaudit.statistics import dice_statistics
 
 FACES = [1, 2, 3, 4, 5, 6]
 ALGORITHM = "verifdices-faces-v1"
@@ -97,6 +98,7 @@ class ParchisAudit:
         self.anchors = {}
         self.faces = {}
         self.counters = {}
+        self.face_counts = {}
         self.game = None
 
     def validate_format(self):
@@ -169,6 +171,7 @@ class ParchisAudit:
 
     def verify_rolls(self):
         self.counters = dict.fromkeys(self.colors, 0)
+        self.face_counts = {color: [0] * len(FACES) for color in self.colors}
         session_ids = {color: self.data["sessions"][color]["id"] for color in self.colors}
         for pos, event in enumerate(self.data["events"]):
             color = event["color"]
@@ -218,6 +221,7 @@ class ParchisAudit:
             )
             self.counters[color] = index
             self.faces[pos] = actual
+            self.face_counts[color][actual - 1] += 1
 
     def replay(self):
         game = rules.new_game(self.colors)
@@ -265,6 +269,7 @@ class ParchisAudit:
         return {
             "room": self.data["room"],
             "rolls": self.counters,
+            "statistics": dice_statistics(self.face_counts),
             "players": [{"color": p["color"], "name": p["name"]} for p in self.data["players"]],
             "winner": self.game["winner"],
             "complete": self.game["phase"] == "finished",

@@ -47,11 +47,18 @@
           <div id="verdict" class="verdict"><h3 id="result-title"></h3><p id="result-detail"></p></div>
           <dl id="overview" class="overview" hidden><div><dt>Winner</dt><dd id="winner"></dd></div><div><dt>Verified rolls</dt><dd id="rolls"></dd></div></dl>
           <ul id="checks" class="checks"></ul>
-          <section id="players-section" hidden><h3>Player dice</h3><ul id="players" class="players"></ul></section>
           <button type="button" class="secondary" id="download" hidden>Download report</button>
         </div>
       </section>
     </div>
+    <section class="panel statistics-panel" id="statistics-section" hidden aria-labelledby="statistics-title">
+      <div class="statistics-heading">
+        <div><h2 id="statistics-title">Dice statistics</h2><p id="statistics-scope"></p></div>
+        <div class="statistics-reference"><span>Expected per face <strong id="expected-percent"></strong></span><span>Expected mean <strong id="expected-mean"></strong></span></div>
+      </div>
+      <div class="statistics-grid" id="statistics-grid"></div>
+      <p class="statistics-note">The dotted line marks the theoretical frequency for a fair D6. These descriptive statistics alone do not prove fairness; the cryptographic checks above validate each recorded roll.</p>
+    </section>
     <section class="limits"><h2>What this verification means</h2><p>A valid report proves that the provided history matches its cryptographic proofs and implemented rules. It does not prove that the operator never abandoned or withheld another game, nor that claimed commitment timestamps were independently observed. An administrator with the private VRF key can predict future draws after the beacon.</p></section>
   </main>
   <footer>VerifLabs · VerifCrypto-powered verification <span>Prototype · Not independently audited</span></footer>

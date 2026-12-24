@@ -50,7 +50,14 @@ verifaudit-web
 Open <http://127.0.0.1:8003>. Select the audit JSON, optionally select an
 independently saved commitment snapshot, and click **Verify audit**. Reports
 include the individual verification checks, each player's verified roll
-count and the winner (if complete), and can be downloaded as JSON.
+count and the winner (if complete), and can be downloaded as JSON. The
+report also includes per-die and combined frequency tables, observed
+percentages and mean values compared with the fair-D6 expectation (16.67%
+per face, mean 3.5, expected count per face = total / 6). Statistics use
+only successfully verified faces, including opening rolls and tie-breaks,
+never moves or pending requests. Invalid reports have no statistics; valid
+incomplete histories are explicitly labeled. Zero-roll dice have null observed
+percentages and mean.
 
 The UI and CLI use exactly the same Python verification engine. Crypto runs
 in the VerifAudit process, not in JavaScript: when run locally, all audit
