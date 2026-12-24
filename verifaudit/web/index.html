@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>VerifAudit · Independent verification</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar"><a href="/" class="brand"><span class="brand-mark" aria-hidden="true">✓</span> VerifAudit</a><a href="https://github.com/verif-labs/VerifAudit" target="_blank" rel="noopener noreferrer">Source code ↗</a></header>
+  <main>
+    <div class="intro">
+      <h1>Verify your game.</h1>
+      <p>Independently check the cryptographic proofs and replay the recorded actions in a VerifLabs audit.</p>
+    </div>
+    <div class="layout">
+      <section class="panel upload-panel">
+        <h2>Audit files</h2>
+        <form id="verify-form">
+          <label for="audit">Game audit (JSON)</label>
+          <div class="drop" id="drop">
+            <input id="audit" type="file" accept=".json,application/json" required>
+            <span class="file-hint" id="file-hint">Choose or drop your audit file here</span>
+            <small>Maximum 16 MiB per file</small>
+          </div>
+          <details>
+            <summary>Initial commitment snapshot (optional)</summary>
+            <p class="muted">Use a snapshot you independently saved before the drand beacon was published. A matching snapshot does not prove when you saved it.</p>
+            <label for="observed">Commitment snapshot (JSON)</label>
+            <input id="observed" type="file" accept=".json,application/json">
+          </details>
+          <button type="submit" id="verify">Verify audit</button>
+          <p id="message" role="status" aria-live="polite"></p>
+        </form>
+        <div class="local-note"><strong>Independent by design</strong><p>The verifier runs on this VerifAudit instance, not on the original game or dice services. Run it locally to keep your files on your own computer.</p></div>
+      </section>
+      <section class="panel report-panel" aria-live="polite">
+        <div class="report-header"><h2>Verification report</h2><span id="format" class="format" hidden></span></div>
+        <div id="empty" class="empty">
+          <span class="empty-symbol" aria-hidden="true">✓</span>
+          <h3>No audit verified yet</h3>
+          <p>Choose an exported Parchis audit to check its commitments, random draws and game rules.</p>
+        </div>
+        <div id="report" hidden>
+          <div id="verdict" class="verdict"><h3 id="result-title"></h3><p id="result-detail"></p></div>
+          <dl id="overview" class="overview" hidden><div><dt>Winner</dt><dd id="winner"></dd></div><div><dt>Verified rolls</dt><dd id="rolls"></dd></div></dl>
+          <ul id="checks" class="checks"></ul>
+          <section id="players-section" hidden><h3>Player dice</h3><ul id="players" class="players"></ul></section>
+          <button type="button" class="secondary" id="download" hidden>Download report</button>
+        </div>
+      </section>
+    </div>
+    <section class="limits"><h2>What this verification means</h2><p>A valid report proves that the provided history matches its cryptographic proofs and implemented rules. It does not prove that the operator never abandoned or withheld another game, nor that claimed commitment timestamps were independently observed. An administrator with the private VRF key can predict future draws after the beacon.</p></section>
+  </main>
+  <footer>VerifLabs · VerifCrypto-powered verification <span>Prototype · Not independently audited</span></footer>
+</body>
+</html>

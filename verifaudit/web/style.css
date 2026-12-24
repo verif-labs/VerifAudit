@@ -1,0 +1,71 @@
+:root {
+  color-scheme: light; --bg: #f3f5f8; --surface:#fff; --text:#192536; --muted:#607084;
+  --line:#dce3eb; --accent:#17694e; --accent-soft:#e6f4ed; --danger:#a42d36;
+  --warning:#92580f; --warning-soft:#fff5e0; --danger-soft:#ffeeef;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color:var(--text); background:var(--bg); font-size:16px;
+}
+* {box-sizing:border-box}
+body {margin:0;min-height:100vh;display:flex;flex-direction:column}
+[hidden] {display:none!important}
+a {color:inherit;text-decoration:none}
+a:hover {text-decoration:underline}
+.topbar {height:76px;display:flex;align-items:center;justify-content:space-between;padding:0 max(24px,calc((100vw - 1060px)/2));border-bottom:1px solid var(--line);background:var(--surface);gap:20px}
+.topbar>a:last-child {color:var(--muted);font-size:.875rem}
+.brand {display:flex;align-items:center;gap:12px;font-size:1.28rem;font-weight:750;letter-spacing:-.04em}
+.brand-mark {display:grid;place-items:center;background:var(--accent);color:white;width:32px;height:36px;border-radius:9px 9px 13px 13px;font-size:1.25rem}
+main {max-width:1108px;width:100%;margin:auto;padding:53px 24px 36px}
+.intro {max-width:680px;margin-bottom:32px}
+h1 {font-size:clamp(2rem,4vw,2.95rem);letter-spacing:-.055em;line-height:1.1;margin:0 0 15px}
+p {color:var(--muted);line-height:1.55;margin:.5rem 0}
+.intro p {font-size:1.06rem}
+.layout {display:grid;grid-template-columns: minmax(0,.83fr) minmax(0,1.17fr);gap:24px;align-items:start}
+.panel {background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:26px;box-shadow:0 6px 26px #1f324309}
+h2 {font-size:1.1rem;letter-spacing:-.025em;margin:0 0 22px}
+h3 {font-size:1rem;margin:0 0 7px}
+label,summary {font-size:.88rem;font-weight:650;display:block;margin:0 0 10px}
+.drop {border:1.5px dashed var(--line);border-radius:12px;background:var(--bg);padding:21px 14px;display:grid;gap:10px;overflow-wrap:anywhere}
+.drop.dragging {border-color:var(--accent);background:var(--accent-soft)}
+input[type=file] {width:100%;font-size:.8rem;color:var(--muted)}
+::file-selector-button {border:1px solid var(--line);border-radius:7px;padding:9px 12px;color:var(--text);background:var(--surface);font-weight:600;cursor:pointer;margin-right:9px}
+.file-hint {font-size:.85rem;font-weight:600} small {color:var(--muted)}
+details {margin:22px 0}
+summary {cursor:pointer;display:list-item}
+details p {font-size:.81rem;margin-bottom:12px}
+button {border:0;border-radius:9px;padding:13px 17px;font-family:inherit;font-weight:700;font-size:.92rem;cursor:pointer;background:var(--accent);color:#fff;width:100%}
+button:disabled {opacity:.65;cursor:wait}
+button:focus-visible,a:focus-visible,input:focus-visible,summary:focus-visible {outline:3px solid #3b8fdb;outline-offset:3px}
+#message {font-size:.84rem;margin-top:12px}
+.local-note {border-top:1px solid var(--line);margin-top:24px;padding-top:20px;font-size:.85rem}
+.local-note p {margin-bottom:0}
+.report-header {display:flex;align-items:flex-start;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.format {background:var(--bg);border:1px solid var(--line);color:var(--muted);font-size:.71rem;padding:5px 8px;border-radius:6px;max-width:100%;overflow-wrap:anywhere}
+.empty {min-height:322px;display:grid;align-content:center;justify-items:center;text-align:center;padding:20px 10px}
+.empty-symbol {display:grid;place-items:center;width:60px;height:60px;border-radius:18px;background:var(--bg);border:1px solid var(--line);font-size:2rem;color:var(--muted);margin-bottom:24px}
+.empty p {max-width:300px;font-size:.88rem}
+.verdict {background:var(--accent-soft);border-radius:10px;padding:17px;margin-bottom:18px;color:var(--accent)}
+.verdict h3 {font-size:1.08rem}
+.verdict p {color:inherit;font-size:.83rem;margin:0}
+.verdict.partial {background:var(--warning-soft);color:var(--warning)}
+.verdict.failed {background:var(--danger-soft);color:var(--danger)}
+.overview {display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:0 0 18px}
+.overview>div {border:1px solid var(--line);border-radius:9px;padding:15px;min-width:0}
+dt {font-size:.77rem;color:var(--muted);margin-bottom:5px} dd {margin:0;font-size:1.3rem;font-weight:700;overflow-wrap:anywhere}
+.checks,.players {list-style:none;padding:0;margin:0 0 20px}
+.checks li {display:grid;grid-template-columns:22px 1fr auto;align-items:start;gap:10px;padding:13px 0;border-bottom:1px solid var(--line);font-size:.87rem}
+.checks li .check-mark {font-weight:800;text-align:center;color:var(--accent)}
+.checks li.failed .check-mark {color:var(--danger)}
+.checks li.not_checked .check-mark {color:var(--muted)}
+.checks li strong {font-weight:600}
+.checks li .state {font-size:.75rem;color:var(--muted)}
+.error {grid-column:2/-1;color:var(--danger);font-size:.8rem;overflow-wrap:anywhere;white-space:pre-wrap}
+.players li {display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--line);padding:10px 0;font-size:.85rem}
+.player-dot {width:12px;height:12px;border-radius:50%;background:#8392a1;flex-shrink:0}
+.player-dot.yellow {background:#d7a80c}.player-dot.red {background:#db5056}.player-dot.blue {background:#367bdd}.player-dot.green {background:#28965e}
+.player-name {flex:1;overflow-wrap:anywhere;min-width:0}
+.secondary {background:transparent;color:var(--text);border:1px solid var(--line)}
+.limits {margin-top:24px;border:1px solid var(--line);border-radius:13px;padding:20px 24px;background:var(--surface)}
+.limits h2 {margin-bottom:7px;font-size:.95rem}.limits p {font-size:.83rem;margin-bottom:0}
+footer {max-width:1108px;width:100%;margin:0 auto;padding:10px 24px 30px;color:var(--muted);font-size:.76rem;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+@media (max-width:760px) {.layout {grid-template-columns:1fr;gap:18px}main {padding:30px 16px}.topbar {padding:0 16px;height:62px}.panel {padding:20px}.empty {min-height:220px}.intro {margin-bottom:22px}}
+@media (prefers-color-scheme:dark) {:root {color-scheme:dark;--bg:#141c25;--surface:#1c2733;--text:#e5edf5;--muted:#a3b2c2;--line:#344454;--accent:#28855e;--accent-soft:#243d31;--danger:#ffadb5;--danger-soft:#482d36;--warning:#fad08f;--warning-soft:#493b25}.verdict:not(.failed):not(.partial){color:#a1e2bb}.checks li .check-mark{color:#a1e2bb}}

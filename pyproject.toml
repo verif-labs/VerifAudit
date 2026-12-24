@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "verifaudit"
+version = "0.1.0"
+description = "Independent audit verification toolkit for the VerifLabs ecosystem"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+dependencies = ["verifcrypto==0.1.0"]
+
+[project.optional-dependencies]
+web = ["fastapi>=0.115,<1", "uvicorn>=0.34,<1"]
+dev = ["pytest>=8,<10", "ruff>=0.11,<1", "httpx>=0.28,<1", "fastapi>=0.115,<1", "uvicorn>=0.34,<1"]
+
+[project.urls]
+Homepage = "https://github.com/verif-labs/VerifAudit"
+Repository = "https://github.com/verif-labs/VerifAudit"
+
+[project.scripts]
+verifaudit = "verifaudit.cli:main"
+verifaudit-web = "verifaudit.server:main"
+
+[tool.setuptools.packages.find]
+include = ["verifaudit*"]
+
+[tool.setuptools.package-data]
+verifaudit = ["web/*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
