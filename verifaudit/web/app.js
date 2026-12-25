@@ -227,10 +227,10 @@ const evidenceCopy = {
     separateMatch: "Matches the separately supplied commitment",
     separateMissing: "No separately supplied observation for this roll",
     freshRand: "A new independent key and future round are committed after the confirmed decision.",
-    freshBeacons: "Every completed roll uses a strictly newer public drand round. The commitment binds the game, player, roll number and exact preceding board and history. The verifier checks these links in the replay.",
+    freshBeacons: "Every opening or tie-break batch commits all its independent dice before its earliest public beacon; the dice may share that round. Each later throw or batch uses a strictly newer round. The commitment binds the game, player, roll number and exact preceding board and history. The verifier checks these links in the replay.",
     freshDraws: "Every completed roll has its own verified session and key. Here is the first example for each player. Select any public round above to inspect its signed value; the original JSON contains every proof.",
     chooseRound: "Choose a public round",
-    freshProven: "Each roll uses a new public round and a new key bound to the preceding confirmed game history.",
+    freshProven: "Every die uses a new key bound to the preceding confirmed game history. The opening dice may share a public round, but subsequent throws use newer rounds.",
     freshLimit: "The next roll can be predicted by the holder of its secret key after its beacon appears; the honest game waits until the previous decision is final before making that commitment.",
     freshObservation: "Matching independent observations",
     freshUnmatched: "No separately captured commitments supplied. Download the browser's observed commitments file (Compromisos) from Parchis and provide it here. It can corroborate the commitments you saw before publication.",
@@ -276,10 +276,10 @@ const evidenceCopy = {
     separateMatch: "Coincide con el compromiso aportado por separado",
     separateMissing: "Sin observación aportada por separado para esta tirada",
     freshRand: "Tras confirmar la última decisión, compromete una clave independiente y una ronda futura para cada tirada.",
-    freshBeacons: "Cada tirada completada utiliza una ronda pública de drand estrictamente posterior. El compromiso vincula partida, jugador, número de tirada y el tablero e historial anteriores. El verificador comprueba ese orden al reconstruir la partida.",
+    freshBeacons: "Todos los dados de una tirada inicial o desempate se comprometen antes de su primera ronda pública y pueden compartirla. Cada tirada o grupo posterior utiliza una ronda estrictamente posterior. El compromiso vincula partida, jugador, número de tirada y el tablero e historial anteriores. El verificador comprueba ese orden al reconstruir la partida.",
     freshDraws: "Cada tirada completada tiene su propia sesión y clave verificadas. Aquí tienes el primer ejemplo de cada jugador. Selecciona cualquier ronda pública arriba para ver su valor firmado; el JSON original contiene todas las pruebas.",
     chooseRound: "Selecciona una ronda pública",
-    freshProven: "Cada tirada usa una nueva ronda pública y una clave nueva vinculadas al historial confirmado anterior.",
+    freshProven: "Cada dado usa una clave nueva vinculada al historial confirmado anterior. Los dados iniciales pueden compartir ronda pública; las tiradas posteriores requieren rondas nuevas.",
     freshLimit: "Quien tiene la clave secreta puede anticipar la próxima tirada cuando se publica su ronda. El juego espera a confirmar la decisión anterior antes de crear ese compromiso.",
     freshObservation: "Compromisos observados independientemente que coinciden",
     freshUnmatched: "No has aportado compromisos capturados por separado. Descarga el archivo de compromisos observados (Compromisos) desde Parchis y súbelo aquí. Permite contrastar lo que tu navegador recibió antes de la publicación.",
@@ -357,15 +357,14 @@ function renderEvidence(report) {
     const date = new Date(record.scheduled_at_ms);
     card.append(make("p", t.scheduled + ": " + (Number.isFinite(date.getTime()) ? date.toISOString() : record.scheduled_at_ms)),
       make("p", t.usedBy + ": " + record.dice.map(id => names.get(id)).join(", ") + " · " + count(record.verified_outcomes, t.oneResult, t.results)));
-    if(record.roll) {
-      const r=record.roll;
-      card.append(make("p", t.example+" #"+r.index+" → "+t.shown+": "+faceLabel(r.value),"example-face"));
+    for(const r of record.rolls || (record.roll ? [record.roll] : [])) {
+      card.append(make("p", (names.get(r.color)||"")+" · "+t.example+" #"+r.index+" → "+t.shown+": "+faceLabel(r.value),"example-face"));
       card.append(make("p", t.claimedObserved+": "+(Number.isFinite(new Date(r.observed_at_ms).getTime())?new Date(r.observed_at_ms).toISOString():r.observed_at_ms)));
       card.append(make("p",r.independently_matched?t.separateMatch:t.separateMissing));
     }
     card.append(proofValues([[t.randomness, record.randomness], [t.signature, record.signature]]));
-    if(record.roll) {
-      const r=record.roll, details=make("details",undefined,"evidence-details");
+    for(const r of record.rolls || (record.roll ? [record.roll] : [])) {
+      const details=make("details",undefined,"evidence-details");
       details.append(make("summary",t.details),proofValues([[t.binding,r.binding],[t.session,r.session_id],[t.receipt,r.receipt_id],[t.dieKey,r.public_key],[t.path,r.proof_path]]));
       card.append(details);
     }

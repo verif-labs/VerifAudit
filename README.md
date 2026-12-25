@@ -3,7 +3,7 @@
 Open-source auditing and verification toolkit for the VerifLabs ecosystem.
 
 **v0.1.0 — prototype, not independently audited.** Supports the current
-`parchis-audit-v3` export from Parchis and `verifdices-audit-v1` for arbitrary
+`parchis-audit-v4` export from Parchis and `verifdices-audit-v1` for arbitrary
 configured dice sessions. It uses the public
 [VerifCrypto](https://github.com/verif-labs/VerifCrypto) PyPI package, not the
 private Parchis, VerifDices or VerifRand servers, their source repositories,
@@ -109,7 +109,7 @@ Successful reports also include an `evidence` object, shared by the CLI and
 web API. The web report shows a plain-language explanation (English or Spanish,
 automatically selected from the browser language), a diagram from drand through
 VerifRand and VerifDices to the application, and the actual public Quicknet
-rounds used by the audited dice. For Parchis every completed throw uses a strictly newer round; the UI has a
+rounds used by the audited dice. For Parchis each normal throw or opening batch uses newer rounds; the UI has a
 round selector to avoid rendering hundreds of individual cards. Each round includes the verified randomness
 and BLS signature, its scheduled publication time, the dice and completed
 outcomes linked to it, and two independent public HTTP endpoints for comparison.
@@ -159,11 +159,14 @@ anonymous Internet traffic; add authentication/rate limits before hosting.
 
 ## What is verified
 
-- Audit format and committed configuration; for Parchis v3, player seat order and
+- Audit format and committed configuration; for Parchis v4, player seat order and
   one fresh D6 session per throw. No legacy Parchis formats are accepted.
 - The per-throw reservation binds the room, player, personal and global index,
   and SHA-256 of the confirmed game state and incremental event-history hash.
-  Each consecutive throw uses a strictly newer Quicknet round and distinct key.
+  Each consecutive normal throw or simultaneous opening/tie-break batch uses
+  strictly newer Quicknet rounds and each die has a distinct key. The opening
+  dice may share a round; all commitments must precede the earliest beacon
+  and the verifier checks the entire candidate batch, including ties.
   The verifier checks the claimed pre-beacon receipt observation and preparation
   order, and reconstructs the binding from the actual replay.
 - Separately captured Parchis observations (a full or partial collection) are

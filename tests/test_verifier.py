@@ -18,7 +18,12 @@ from verifcrypto.session import (
 from verifaudit import verify_document
 from verifaudit.adapters import parchis_rules as rules
 from verifaudit.adapters.parchis import ALGORITHM, ParchisAudit, configuration, session_id
-from verifaudit.adapters.parchis_binding import ZERO_HISTORY, advance_history, roll_identity
+from verifaudit.adapters.parchis_binding import (
+    ZERO_HISTORY,
+    advance_history,
+    opening_identities,
+    roll_identity,
+)
 from verifaudit.cli import main
 from verifaudit.document import parse_document
 
@@ -73,16 +78,15 @@ def generate_audit(max_rolls=12, colors=None, bots=()):
         events.append(event)
         history = advance_history(history, event)
 
-    def prepare():
-        reservation = roll_identity(ROOM, game, counters, history)
+    def prepare(reservation, number):
         sequence = reservation["sequence"]
-        beacon = beacon_for(sequence)
-        scheduled = round_time_ms(sequence)
+        beacon = beacon_for(number)
+        scheduled = round_time_ms(number)
         key = sequence.to_bytes(32, "big")
         public_key = vrf.public_key_for(key).hex()
         config = configuration(ROOM, reservation)
         sid = session_id(config)
-        request = SessionRequest(context=f"verifdices:v1:{sid}:0", round=sequence)
+        request = SessionRequest(context=f"verifdices:v1:{sid}:0", round=number)
         receipt = SessionReceipt(
             id=session_commitment(request, public_key),
             index=sequence,
@@ -100,7 +104,7 @@ def generate_audit(max_rolls=12, colors=None, bots=()):
                 "id": sid,
                 "algorithm": ALGORITHM,
                 "configuration": config,
-                "round": sequence,
+                "round": number,
                 "status": "committed",
                 "dice": [
                     {
@@ -114,15 +118,25 @@ def generate_audit(max_rolls=12, colors=None, bots=()):
         )
         return reservation, anchor, key
 
+    def identities():
+        if game["phase"] == "opening":
+            return opening_identities(ROOM, game, counters, history)
+        if game["phase"] == "roll":
+            return [roll_identity(ROOM, game, counters, history)]
+        return []
+
+    number = 1
     while game["phase"] != "finished" and sum(counters.values()) < max_rolls:
-        color = game["turn"]
-        if game["phase"] in ("opening", "roll"):
-            reservation, anchor, key = prepare()
+        batch = identities()
+        if sum(counters.values()) + len(batch) > max_rolls:
+            break
+        for reservation, anchor, key in [prepare(r, number) for r in batch]:
             reservation["requested_at_ms"] = anchor.receipt.scheduled_at_ms
             session = copy.deepcopy(reservation["commitment"])
             session["status"] = "ready"
             session["dice"][0]["anchor"] = anchor.model_dump()
             purpose = game["phase"]
+            color = reservation["color"]
             counters[color] += 1
             index = counters[color]
             proof = make_session_proof(anchor, SessionDrawRequest(index=1, min=0, max=5), key)
@@ -147,6 +161,7 @@ def generate_audit(max_rolls=12, colors=None, bots=()):
                     "notes": game["notes"],
                 }
             )
+        number += 1
         while game["phase"] == "move":
             color = game["turn"]
             bot = color in bots
@@ -171,7 +186,9 @@ def generate_audit(max_rolls=12, colors=None, bots=()):
                     "motion": {"before": before, "after": copy.deepcopy(game["positions"])},
                 }
             )
-    pending = prepare()[0] if game["phase"] in ("opening", "roll") else None
+    pending = [prepare(r, number)[0] for r in identities()]
+    if game["phase"] != "opening":
+        pending = pending[0] if pending else None
     return {
         "format": ParchisAudit.format,
         "room": ROOM,
@@ -253,7 +270,7 @@ def test_statistics_from_verified_faces(document):
         assert row["percent"] == pytest.approx(100 * row["count"] / len(rolls))
 
 
-@pytest.mark.parametrize("max_rolls", [0, 1])
+@pytest.mark.parametrize("max_rolls", [0, 4])
 def test_statistics_zero_rolls(max_rolls):
     report = verify_document(generate_audit(max_rolls=max_rolls, colors=list(rules.COLORS)))
     assert report["verified"] and not report["complete"]
@@ -449,15 +466,16 @@ def test_public_evidence_from_verified_parchis(document):
     evidence = report["evidence"]
     assert report["verified"]
     assert evidence["chain"]["hash"] == CHAIN_HASH
-    assert len(evidence["beacons"]) == 12
+    assert sum(b["verified_outcomes"] for b in evidence["beacons"]) == 12
     beacon = evidence["beacons"][0]
     assert beacon["round"] == 1 and beacon["scheduled_at_ms"] == GENESIS_MS
     assert beacon["randomness"] == beacon_for(1).randomness
     assert beacon["signature"] == beacon_for(1).signature
     assert beacon["url"] == f"https://api.drand.sh/{CHAIN_HASH}/public/1"
     assert beacon["mirror_url"] == f"https://drand.cloudflare.com/{CHAIN_HASH}/public/1"
-    assert beacon["verified_outcomes"] == 1
-    assert beacon["dice"] == ["yellow"]
+    assert beacon["verified_outcomes"] == 2
+    assert beacon["dice"] == ["yellow", "red"]
+    assert [r["color"] for r in beacon["rolls"]] == ["yellow", "red"]
     for die in evidence["dice"]:
         index, event = next(
             (index, event)
@@ -478,8 +496,10 @@ def test_public_evidence_for_distinct_rounds(document):
     report = verify_document(document)
     assert report["verified"]
     records = report["evidence"]["beacons"]
-    assert [record["round"] for record in records] == list(range(1, 13))
-    assert all(record["verified_outcomes"] == 1 for record in records)
+    assert [record["round"] for record in records] == list(range(1, len(records) + 1))
+    assert sum(record["verified_outcomes"] for record in records) == 12
+    assert records[0]["verified_outcomes"] == 2
+    assert all(record["verified_outcomes"] == len(record["rolls"]) for record in records)
 
 
 def test_wrong_history_binding(document):
@@ -493,3 +513,26 @@ def test_wrong_observed_receipt(document):
     observation = observation_for(document)
     observation["observations"][0]["commitment"] = observation["observations"][1]["commitment"]
     failed(verify_document(document, observation), "observation")
+
+
+def test_parallel_opening_all_four_and_observation():
+    data = generate_audit(max_rolls=4, colors=list(rules.COLORS))
+    report = verify_document(data, observation_for(data))
+    assert report["verified"] and report["observation_matched"]
+    assert report["roll_count"] == 4
+    first = report["evidence"]["beacons"][0]
+    assert [r["color"] for r in first["rolls"]] == list(rules.COLORS)
+    assert len({r["public_key"] for r in first["rolls"]}) == 4
+    assert len({r["binding"] for r in first["rolls"]}) == 1
+    # A partial opening must not verify as a valid game prefix.
+    data["events"].pop()
+    assert not verify_document(data)["verified"]
+
+
+def test_parallel_opening_requires_all_candidates_before_first_beacon():
+    data = generate_audit(max_rolls=4, colors=list(rules.COLORS))
+    data["events"][1]["reservation"]["observed_at_ms"] = GENESIS_MS
+    failed(verify_document(data), "commitments")
+    data = generate_audit(max_rolls=4, colors=list(rules.COLORS))
+    data["events"][1]["reservation"]["requested_at_ms"] += 1
+    failed(verify_document(data), "commitments")
