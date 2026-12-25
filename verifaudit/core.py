@@ -19,6 +19,7 @@ def verify_document(data: dict, observed: dict | None = None) -> dict:
         "roll_count": None,
         "rolls": {},
         "statistics": None,
+        "evidence": None,
         "players": [],
         "winner": None,
         "pending": None,

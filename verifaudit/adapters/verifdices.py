@@ -9,6 +9,7 @@ from verifaudit.dice import (
     verify_roll,
 )
 from verifaudit.document import MAX_EVENTS
+from verifaudit.evidence import Evidence, roll_examples
 from verifaudit.statistics import dice_statistics
 
 
@@ -21,6 +22,7 @@ class VerifDicesAudit:
         self.observed = observed
         self.pending = False
         self.completed_rolls = 0
+        self.examples = {}
 
     def validate_format(self):
         self.session = DiceSession.model_validate(self.data["session"])
@@ -58,6 +60,8 @@ class VerifDicesAudit:
             if roll.status == "pending":
                 self.pending = True
                 continue
+            if not self.examples:
+                self.examples = roll_examples(roll, f"/rolls/{index - 1}")
             self.completed_rolls += 1
             for identifier, face_index in zip(self.configurations, indices, strict=True):
                 self.counts[identifier][face_index] += 1
@@ -66,7 +70,17 @@ class VerifDicesAudit:
         stats = dice_statistics(self.configurations, self.counts)
         for pos, die in enumerate(stats["dice"], start=1):
             die["label"] = f"Die {pos}"
+        evidence = Evidence()
+        for position, identifier in enumerate(self.configurations):
+            evidence.add(
+                identifier,
+                self.session,
+                position,
+                self.completed_rolls,
+                self.examples.get(position),
+            )
         return {
+            "evidence": evidence.summary(),
             "session": self.session.id,
             "rolls": {identifier: self.completed_rolls for identifier in self.configurations},
             "roll_count": self.completed_rolls,

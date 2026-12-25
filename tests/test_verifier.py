@@ -3,7 +3,7 @@ import json
 
 import pytest
 from verifcrypto import vrf
-from verifcrypto.drand import GENESIS_MS, Beacon
+from verifcrypto.drand import CHAIN_HASH, GENESIS_MS, Beacon, round_time_ms
 from verifcrypto.session import (
     SessionAnchor,
     SessionDrawRequest,
@@ -32,7 +32,7 @@ BEACON = Beacon(
 ROOM = "a" * 32
 
 
-def generate_audit(max_rolls=12, colors=None, bots=()):
+def generate_audit(max_rolls=12, colors=None, bots=(), beacons=None):
     colors = colors or ["yellow", "red"]
     commitments, sessions, keys, anchors = {}, {}, {}, {}
     for i, color in enumerate(colors, start=1):
@@ -40,30 +40,32 @@ def generate_audit(max_rolls=12, colors=None, bots=()):
         public_key = vrf.public_key_for(key).hex()
         config = configuration(ROOM, color)
         sid = session_id(config)
-        request = SessionRequest(context=f"verifdices:v1:{sid}:0", round=1)
+        beacon = beacons[color] if beacons else BEACON
+        scheduled = round_time_ms(beacon.round)
+        request = SessionRequest(context=f"verifdices:v1:{sid}:0", round=beacon.round)
         receipt = SessionReceipt(
             id=session_commitment(request, public_key),
             index=i,
             request=request,
             public_key=public_key,
-            committed_at_ms=GENESIS_MS - 1000,
-            scheduled_at_ms=GENESIS_MS,
+            committed_at_ms=scheduled - 1000,
+            scheduled_at_ms=scheduled,
         )
-        anchor = SessionAnchor(receipt=receipt, beacon=BEACON)
+        anchor = SessionAnchor(receipt=receipt, beacon=beacon)
         keys[color] = key
         anchors[color] = anchor
         commitments[color] = {
             "id": sid,
             "algorithm": ALGORITHM,
             "configuration": config,
-            "round": 1,
+            "round": beacon.round,
             "status": "committed",
             "dice": [
                 {
                     "position": 0,
                     "receipt": receipt.model_dump(),
                     "anchor": None,
-                    "observed_at_ms": GENESIS_MS - 500,
+                    "observed_at_ms": scheduled - 500,
                 }
             ],
         }
@@ -152,6 +154,7 @@ def failed(report, stage):
     assert not report["verified"]
     assert report["complete"] is False
     assert report["statistics"] is None
+    assert report["evidence"] is None
     assert next(item for item in report["checks"] if item["id"] == stage)["status"] == "failed"
 
 
@@ -385,3 +388,54 @@ def test_web_api(document):
             ).status_code
             == 403
         )
+
+
+def test_public_evidence_from_verified_parchis(document):
+    document["evidence"] = {"beacons": [{"url": "https://example.invalid"}]}
+    report = verify_document(document)
+    evidence = report["evidence"]
+    assert report["verified"]
+    assert evidence["chain"]["hash"] == CHAIN_HASH
+    assert len(evidence["beacons"]) == 1
+    beacon = evidence["beacons"][0]
+    assert beacon["round"] == 1 and beacon["scheduled_at_ms"] == GENESIS_MS
+    assert beacon["randomness"] == BEACON.randomness
+    assert beacon["signature"] == BEACON.signature
+    assert beacon["url"] == f"https://api.drand.sh/{CHAIN_HASH}/public/1"
+    assert beacon["mirror_url"] == f"https://drand.cloudflare.com/{CHAIN_HASH}/public/1"
+    assert beacon["verified_outcomes"] == report["roll_count"]
+    assert beacon["dice"] == ["yellow", "red"]
+    for die in evidence["dice"]:
+        index, event = next(
+            (index, event)
+            for index, event in enumerate(document["events"])
+            if event["type"] == "roll" and event["color"] == die["id"]
+        )
+        proof = event["proof"]["proofs"][0]["proof"]
+        assert die["public_key"] == proof["anchor"]["receipt"]["public_key"]
+        assert die["verified_outcomes"] == report["rolls"][die["id"]]
+        example = die["example"]
+        assert example["face"] == event["value"]
+        assert example["face_index"] == proof["result"]
+        assert example["vrf_proof"] == proof["vrf_proof"]
+        assert example["proof_path"] == f"/events/{index}/proof/proofs/0/proof"
+
+
+def test_public_evidence_for_distinct_rounds():
+    # Another historical public Quicknet beacon.
+    later = Beacon(
+        round=35105605,
+        randomness="ad6e04a8a9092f851c72b029c734337252039494df23eb864fe0f44532a4c027",
+        signature=(
+            "93b9d13b0fc1cac01e4593563cc7c565fe187872ee0db3abb1d070c4397168504"
+            "c367801a1eb58888c48feaa6ebe7c6c"
+        ),
+    )
+    document = generate_audit(beacons={"yellow": BEACON, "red": later})
+    report = verify_document(document)
+    assert report["verified"]
+    records = report["evidence"]["beacons"]
+    assert [record["round"] for record in records] == [1, later.round]
+    for record, color in zip(records, ("yellow", "red"), strict=True):
+        assert record["dice"] == [color]
+        assert record["verified_outcomes"] == report["rolls"][color]

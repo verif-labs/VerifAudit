@@ -46,11 +46,29 @@
         <div id="report" hidden>
           <div id="verdict" class="verdict"><h3 id="result-title"></h3><p id="result-detail"></p></div>
           <dl id="overview" class="overview" hidden><div id="winner-block"><dt>Winner</dt><dd id="winner"></dd></div><div><dt id="rolls-label">Verified rolls</dt><dd id="rolls"></dd></div></dl>
+          <p id="evidence-jump" hidden><a href="#evidence-section" class="evidence-link">See the public randomness and how it was verified ↓</a></p>
           <ul id="checks" class="checks"></ul>
           <button type="button" class="secondary" id="download" hidden>Download report</button>
         </div>
       </section>
     </div>
+    <section class="panel evidence-panel" id="evidence-section" hidden aria-labelledby="evidence-title">
+      <div class="evidence-heading">
+        <div><h2 id="evidence-title"></h2><p id="evidence-intro"></p></div>
+        <div class="language-switch" role="group" aria-label="Explanation language / Idioma de la explicación">
+          <button type="button" id="evidence-en" lang="en" aria-pressed="false">EN</button>
+          <button type="button" id="evidence-es" lang="es" aria-pressed="false">ES</button>
+        </div>
+      </div>
+      <ol class="evidence-flow" id="evidence-flow" aria-label="Randomness flow"></ol>
+      <div id="evidence-independent" class="evidence-independent"></div>
+      <div class="evidence-subheading"><h3 id="beacons-title"></h3><p id="beacons-intro"></p></div>
+      <div id="beacons-grid" class="beacons-grid"></div>
+      <details class="evidence-details" id="chain-details"><summary id="chain-title"></summary><div id="chain-evidence"></div></details>
+      <div class="evidence-subheading"><h3 id="draws-title"></h3><p id="draws-intro"></p></div>
+      <div id="draws-grid" class="draws-grid"></div>
+      <div class="evidence-trust" id="evidence-trust"></div>
+    </section>
     <section class="panel statistics-panel" id="statistics-section" hidden aria-labelledby="statistics-title">
       <div class="statistics-heading">
         <div><h2 id="statistics-title">Dice statistics</h2><p id="statistics-scope"></p></div>

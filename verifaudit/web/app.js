@@ -12,6 +12,7 @@ function clearReport() {
   latestReport = null; $("empty").hidden = false; $("report").hidden = true; $("format").hidden = true;
   $("message").textContent = "";
   $("statistics-section").hidden = true; $("statistics-grid").replaceChildren();
+  renderEvidence(null);
 }
 const make = (tag, text, cls) => {
   const node = document.createElement(tag);
@@ -143,6 +144,7 @@ function display(report) {
     if (report.pending) $("result-detail").textContent += " A draw was pending.";
     if (report.observation_matched) $("result-detail").textContent += " The supplied commitment snapshot matches.";
   }
+  renderEvidence(report);
   renderStatistics(valid ? report.statistics : null, report.players || [], complete, report.scope, report.roll_count);
   $("download").hidden = false;
 }
@@ -183,3 +185,170 @@ $("download").addEventListener("click", () => {
   document.body.append(link);link.click();link.remove();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
 });
+
+// The public evidence is supplied by the verifier, never extracted from an
+// unchecked upload. External links are optional; verification works offline.
+const evidenceCopy = {
+  en: {
+    title: "Where did my dice rolls come from?",
+    intro: "The dice were derived from public randomness signed by drand, an external network run by the League of Entropy, a group of independent organizations. VerifAudit checked that source and recalculated every completed outcome in your file.",
+    flowLabel: "Randomness flow from drand to the application",
+    drand: "External network publishes a signed random value.",
+    rand: "A separate committed key for each die derives a provable sequence from that value.",
+    dices: "Maps each verified index to a configured face.",
+    game: "Uses those faces in the game and records the moves.",
+    round: "Round", rounds: "public rounds", oneRound: "public round", keys: "independent dice keys", oneKey: "independent die key", results: "verified outcomes", oneResult: "verified outcome", recorded: "Recorded game rules replayed",
+    independentTitle: "Check it yourself — no need to trust the game’s website",
+    independent: "Open the public record for a round below. Compare round, randomness and signature with the values shown here. They should match exactly. VerifAudit also checked the signature mathematically, using drand’s fixed public key, not a key supplied by the game. A link alone is not the cryptographic check.",
+    beaconsTitle: "Public records used by your dice",
+    beaconsIntro: "The game does not wait for drand on every roll. Each die uses its committed round as a starting point for the whole sequence; several dice may share a round but have different keys.",
+    signatureValid: "✓ Signature and random value verified", scheduled: "Scheduled publication (UTC)",
+    usedBy: "Used by", randomness: "randomness — public random value", signature: "signature — proof from drand",
+    publicRecord: "Open public drand record ↗", mirror: "Check another public endpoint ↗",
+    chain: "Network identity and public key", chainHash: "Chain hash", publicKey: "Public key", scheme: "Signature scheme",
+    networkInfo: "Public network parameters ↗", documentation: "drand documentation ↗", website: "About drand ↗",
+    drawsTitle: "Follow a real roll from your file",
+    drawsIntro: "Every completed roll was checked individually, in order, against its die’s fixed key, public round and configured faces. Expand a die to see a real example and its proof. The original JSON contains all the proofs.",
+    die: "Die", faces: "face positions", example: "Example: roll", shown: "recorded face", mapped: "Verified index", index: "Verified face index (starts at 0)",
+    details: "View cryptographic details", session: "VerifDices session ID", receipt: "VerifRand commitment ID",
+    dieKey: "Die’s committed public key", algorithm: "Derivation algorithm", range: "Allowed index range",
+    output: "Verified VRF output", proof: "VRF proof", path: "Proof location in original JSON (JSON Pointer)",
+    noRolls: "This die has no completed rolls yet; its public anchor was verified.",
+    proven: "What this proves", limits: "What it cannot prove alone",
+    provenItems: ["The public random value and signature are genuine for the specified drand round.", "With the same committed key, round and roll index, there is only one valid result. If the game changes a 4 to a 6, for example, verification fails."],
+    gameProven: "The supplied moves and final board match the Parchis rules implemented by this verifier.",
+    limitItems: ["The administrator holding a die’s secret key can predict future rolls after the public value is known.", "A final file cannot establish that the commitments really existed before drand published the value, or that the operator did not discard other sessions or hide the end of a history."],
+    matched: "Your separately supplied commitment snapshot matches. It matters if you actually saved it before the public round; this check cannot establish when it was saved.",
+    unmatched: "No separately saved commitment snapshot was supplied. To establish the timing yourself, save one before the round is published and compare it with the final export.",
+    jump: "See public randomness and how it was verified ↓"
+  },
+  es: {
+    title: "¿De dónde han salido mis tiradas?",
+    intro: "Los dados se derivaron de un valor aleatorio público firmado por drand, una red externa gestionada por la League of Entropy, un grupo de organizaciones independientes. VerifAudit comprobó ese origen y recalculó cada resultado completado de tu archivo.",
+    flowLabel: "Recorrido de la aleatoriedad desde drand hasta la aplicación",
+    drand: "Una red externa publica un valor aleatorio con su firma.",
+    rand: "Cada dado tiene su propia clave fija. Con ella y ese valor obtiene una secuencia demostrable.",
+    dices: "Convierte cada índice verificado en una cara del dado.",
+    game: "Utiliza las caras obtenidas y registra los movimientos.",
+    round: "Ronda", rounds: "rondas públicas", oneRound: "ronda pública", keys: "claves independientes de dados", oneKey: "clave independiente de dado", results: "resultados verificados", oneResult: "resultado verificado", recorded: "Reglas y jugadas reconstruidas",
+    independentTitle: "Compruébalo tú mismo, sin fiarte de la web del juego",
+    independent: "Abre el registro público de una ronda de abajo. Compara los campos round, randomness y signature con los que ves aquí. Deben coincidir exactamente. Además, VerifAudit comprobó matemáticamente la firma con la clave pública fija de drand, no una clave proporcionada por el juego. El enlace por sí solo no es la comprobación criptográfica.",
+    beaconsTitle: "Registros públicos utilizados por tus dados",
+    beaconsIntro: "No se espera a drand en cada tirada. Cada dado utiliza su ronda comprometida como punto de partida para toda la secuencia; varios dados pueden compartir ronda, pero tienen claves distintas.",
+    signatureValid: "✓ Firma y valor aleatorio verificados", scheduled: "Publicación programada (UTC)",
+    usedBy: "Utilizada por", randomness: "randomness — valor aleatorio público", signature: "signature — firma de drand",
+    publicRecord: "Abrir registro público de drand ↗", mirror: "Consultar otro servidor público ↗",
+    chain: "Identidad de la red y clave pública", chainHash: "Identificador de la red", publicKey: "Clave pública", scheme: "Esquema de firma",
+    networkInfo: "Parámetros públicos de la red ↗", documentation: "Documentación de drand ↗", website: "Qué es drand ↗",
+    drawsTitle: "Sigue una tirada real de tu archivo",
+    drawsIntro: "Cada tirada completada se comprobó individualmente, en orden, utilizando la clave fija de su dado, la ronda pública y las caras configuradas. Despliega un dado para ver un ejemplo real y su prueba. El JSON original contiene todas las pruebas.",
+    die: "Dado", faces: "posiciones de cara", example: "Ejemplo: tirada", shown: "cara registrada", mapped: "Índice verificado", index: "Índice de cara verificado (empieza en 0)",
+    details: "Ver datos de la prueba criptográfica", session: "ID de sesión de VerifDices", receipt: "ID del compromiso de VerifRand",
+    dieKey: "Clave pública comprometida del dado", algorithm: "Algoritmo de derivación", range: "Intervalo permitido de índices",
+    output: "Resultado VRF verificado", proof: "Prueba VRF", path: "Ubicación de la prueba en el JSON original (JSON Pointer)",
+    noRolls: "Este dado aún no tiene tiradas completas; se verificó su anclaje público.",
+    proven: "Qué demuestra", limits: "Qué no puede demostrar por sí solo",
+    provenItems: ["El valor aleatorio público y su firma son auténticos para la ronda indicada de drand.", "Con la misma clave comprometida, ronda e índice de tirada solo hay un resultado válido. Si el juego cambia un 4 por un 6, por ejemplo, la verificación falla."],
+    gameProven: "Las jugadas aportadas y el tablero final coinciden con las reglas de parchís implementadas por este verificador.",
+    limitItems: ["El administrador que tiene la clave secreta de un dado puede anticipar las tiradas futuras cuando ya se conoce el valor público.", "Un archivo final no permite demostrar que los compromisos existieran realmente antes de la publicación de drand, ni que el operador no haya descartado otras sesiones u ocultado el final de un historial."],
+    matched: "El compromiso inicial que has aportado por separado coincide. Es relevante si lo guardaste antes de la ronda pública; la comprobación no demuestra cuándo lo guardaste.",
+    unmatched: "No has aportado un compromiso inicial guardado por separado. Para comprobar tú mismo el momento del compromiso, guárdalo antes de que se publique la ronda y compáralo con el archivo final.",
+    jump: "Ver la aleatoriedad pública y cómo se ha verificado ↓"
+  }
+};
+let evidenceLanguage = navigator.language.toLowerCase().startsWith("es") ? "es" : "en";
+function evidenceLink(text, url) {
+  const link = make("a", text);
+  link.href = url; link.target = "_blank"; link.rel = "noopener noreferrer";
+  return link;
+}
+function proofValues(entries) {
+  const dl = make("dl", undefined, "proof-values");
+  for (const [label, value] of entries) {
+    const field = make("div");
+    field.append(make("dt", label), make("dd", String(value)));
+    dl.append(field);
+  }
+  return dl;
+}
+function renderEvidence(report) {
+  const section = $("evidence-section");
+  const evidence = report?.verified === true && report.evidence;
+  section.hidden = !evidence;
+  $("evidence-jump").hidden = !evidence;
+  for (const id of ["evidence-flow", "evidence-independent", "beacons-grid", "chain-evidence", "draws-grid", "evidence-trust"]) $(id).replaceChildren();
+  if (!evidence) return;
+  const t = evidenceCopy[evidenceLanguage], chain = evidence.chain;
+  section.lang = evidenceLanguage;
+  $("evidence-jump").lang = evidenceLanguage;
+  $("evidence-jump").querySelector("a").textContent = t.jump;
+  $("evidence-en").setAttribute("aria-pressed", String(evidenceLanguage === "en"));
+  $("evidence-es").setAttribute("aria-pressed", String(evidenceLanguage === "es"));
+  for (const [id, value] of [["evidence-title", t.title], ["evidence-intro", t.intro], ["beacons-title", t.beaconsTitle], ["beacons-intro", t.beaconsIntro], ["chain-title", t.chain], ["draws-title", t.drawsTitle], ["draws-intro", t.drawsIntro]]) $(id).textContent = value;
+  const game = report.scope === "game";
+  const total = evidence.dice.reduce((sum, die) => sum + die.verified_outcomes, 0);
+  const count = (n, singular, plural) => integer.format(n) + " " + (n === 1 ? singular : plural);
+  const colorNames = evidenceLanguage === "es" ? {yellow:"amarillo", blue:"azul", red:"rojo", green:"verde"} : {};
+  const names = new Map(evidence.dice.map((die, i) => {
+    const player = (report.players || []).find(p => p.color === die.id);
+    return [die.id, player ? player.name + " (" + (colorNames[die.id] || die.id) + ")" : t.die + " " + (i + 1)];
+  }));
+  const flow = $("evidence-flow");
+  flow.classList.toggle("dice-only", !game);
+  flow.setAttribute("aria-label", t.flowLabel);
+  const nodes = [
+    ["drand · Quicknet", t.drand, count(evidence.beacons.length, t.oneRound, t.rounds)],
+    ["VerifRand", t.rand, count(evidence.dice.length, t.oneKey, t.keys)],
+    ["VerifDices", t.dices, count(total, t.oneResult, t.results)]
+  ];
+  if (game) nodes.push(["Parchis", t.game, "✓ " + t.recorded]);
+  for (const [title, body, value] of nodes) {
+    const node = make("li");
+    node.append(make("strong", title), make("p", body), make("p", value, "flow-value"));
+    flow.append(node);
+  }
+  $("evidence-independent").append(make("strong", t.independentTitle), make("p", t.independent), evidenceLink(t.website, chain.website_url));
+  for (const record of evidence.beacons) {
+    const card = make("article", undefined, "evidence-card");
+    card.append(make("h4", t.round + " " + record.round),
+      make("span", t.signatureValid, "evidence-passed"));
+    const date = new Date(record.scheduled_at_ms);
+    card.append(make("p", t.scheduled + ": " + (Number.isFinite(date.getTime()) ? date.toISOString() : record.scheduled_at_ms)),
+      make("p", t.usedBy + ": " + record.dice.map(id => names.get(id)).join(", ") + " · " + count(record.verified_outcomes, t.oneResult, t.results)));
+    card.append(proofValues([[t.randomness, record.randomness], [t.signature, record.signature]]));
+    const links = make("div", undefined, "evidence-actions");
+    links.append(evidenceLink(t.publicRecord, record.url), evidenceLink(t.mirror, record.mirror_url));
+    card.append(links); $("beacons-grid").append(card);
+  }
+  $("chain-evidence").append(proofValues([[t.chainHash, chain.hash], [t.publicKey, chain.public_key], [t.scheme, chain.scheme]]));
+  const links = make("div", undefined, "evidence-actions");
+  links.append(evidenceLink(t.networkInfo, chain.info_url), evidenceLink(t.documentation, chain.documentation_url), evidenceLink(t.website, chain.website_url));
+  $("chain-evidence").append(links);
+  for (const die of evidence.dice) {
+    const card = make("article", undefined, "evidence-card");
+    card.append(make("h4", names.get(die.id)), make("p", count(die.verified_outcomes, t.oneResult, t.results) + " · " + die.face_positions + " " + t.faces + " · " + t.round + " " + die.round));
+    const example = die.example;
+    if (example) {
+      card.append(make("p", t.example + " #" + example.index + " → " + t.mapped + " " + example.face_index + " → " + t.shown + ": " + faceLabel(example.face), "example-face"));
+    } else card.append(make("p", t.noRolls));
+    const details = make("details", undefined, "evidence-details");
+    details.append(make("summary", t.details));
+    const values = [[t.session, die.session_id], [t.receipt, die.receipt_id], [t.dieKey, die.public_key], [t.algorithm, die.algorithm]];
+    if (example) values.push([t.range, example.min + "…"+ example.max], [t.index, example.face_index], [t.output, example.vrf_output], [t.proof, example.vrf_proof], [t.path, example.proof_path]);
+    details.append(proofValues(values)); card.append(details); $("draws-grid").append(card);
+  }
+  const proven = [...t.provenItems], limited = [...t.limitItems];
+  if (game) proven.push(t.gameProven);
+  limited.push(report.observation_matched ? t.matched : t.unmatched);
+  for (const [title, items] of [[t.proven, proven], [t.limits, limited]]) {
+    const card = make("div"), list = make("ul");
+    for (const item of items) list.append(make("li", item));
+    card.append(make("h3", title), list); $("evidence-trust").append(card);
+  }
+}
+for (const language of ["en", "es"]) {
+  $("evidence-" + language).addEventListener("click", () => {
+    evidenceLanguage = language;
+    renderEvidence(latestReport);
+  });
+}
