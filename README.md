@@ -101,6 +101,30 @@ and mixed/structured dice have no numeric mean. Individual position counts
 are also included in the JSON report. Dice are pooled only when their
 theoretical outcome distributions match.
 
+### Public randomness evidence
+
+Successful reports also include an `evidence` object, shared by the CLI and
+web API. The web report shows a plain-language explanation (English or Spanish,
+automatically selected from the browser language), a diagram from drand through
+VerifRand and VerifDices to the application, and the actual public Quicknet
+rounds used by the audited dice. Each round includes the verified randomness
+and BLS signature, its scheduled publication time, the dice and completed
+outcomes linked to it, and two independent public HTTP endpoints for comparison.
+Network identity and public key are taken from the pinned VerifCrypto constants.
+Each die includes its commitment, public key, and one example of a verified
+completed roll, including the VRF proof, selected face index and JSON Pointer
+to the exact proof in the original file. All completed rolls are verified;
+the example is illustrative, not sampling-based verification.
+
+Open the public round link and compare `round`, `randomness` and `signature`.
+The signature is checked locally regardless of whether the links are opened.
+No audit or player information is sent to drand; following a link only
+requests the public chain and round from an external endpoint. The report
+explains the remaining trust assumptions, including the need to independently
+observe the commitment before the beacon and the operator's ability to
+predict future rolls. Invalid reports have no verified evidence. Pending
+proofs do not count as completed outcomes.
+
 Statistics use only successfully verified completed outcomes, including
 Parchis opening rolls and tie-breaks, never moves or pending requests.
 Invalid reports have no statistics; valid incomplete histories are explicitly

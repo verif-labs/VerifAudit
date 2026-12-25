@@ -16,6 +16,7 @@ from verifaudit.dice import (
     verify_roll,
 )
 from verifaudit.document import MAX_EVENTS
+from verifaudit.evidence import Evidence, roll_examples
 from verifaudit.statistics import dice_statistics
 
 FACES = [1, 2, 3, 4, 5, 6]
@@ -49,6 +50,7 @@ class ParchisAudit:
         self.faces = {}
         self.counters = {}
         self.face_counts = {}
+        self.examples = {}
         self.game = None
 
     def validate_format(self):
@@ -144,6 +146,8 @@ class ParchisAudit:
                 type(event["value"]) is int and actual == event["value"],
                 f"{color}: reported face differs from cryptographic result",
             )
+            if color not in self.examples:
+                self.examples[color] = roll_examples(roll, f"/events/{pos}/proof")[0]
             self.counters[color] = index
             self.faces[pos] = actual
             self.face_counts[color][face_index] += 1
@@ -199,7 +203,13 @@ class ParchisAudit:
         stats = dice_statistics(self.configurations, self.face_counts)
         for die in stats["dice"]:
             die["color"] = die["id"]
+        evidence = Evidence()
+        for color in self.colors:
+            evidence.add(
+                color, self.sessions[color], 0, self.counters[color], self.examples.get(color)
+            )
         return {
+            "evidence": evidence.summary(),
             "room": self.data["room"],
             "rolls": self.counters,
             "statistics": stats,

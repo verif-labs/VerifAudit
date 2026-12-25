@@ -105,6 +105,7 @@ def document(mixed):
 def assert_failed(data, stage):
     report = verify_document(data)
     assert not report["verified"] and report["statistics"] is None
+    assert report["evidence"] is None
     assert next(item for item in report["checks"] if item["id"] == stage)["status"] == "failed"
 
 
@@ -235,3 +236,34 @@ def test_generic_http(document):
     with TestClient(app) as client:
         response = client.post("/api/v1/verify", json={"audit": json.dumps(document)})
     assert response.status_code == 200 and response.json() == verify_document(document)
+
+
+def test_evidence_for_arbitrary_dice(document):
+    report = verify_document(document)
+    evidence = report["evidence"]
+    assert len(evidence["beacons"]) == 1
+    assert evidence["beacons"][0]["verified_outcomes"] == 56
+    assert len(evidence["dice"]) == 7
+    for pos, die in enumerate(evidence["dice"]):
+        proof = document["rolls"][0]["proofs"][pos]["proof"]
+        example = die["example"]
+        assert die["verified_outcomes"] == 8
+        assert die["face_positions"] == len(document["session"]["configuration"]["dice"][pos])
+        assert die["receipt_id"] == proof["anchor"]["receipt"]["id"]
+        assert example["index"] == 1
+        assert canonical(example["face"]) == canonical(document["rolls"][0]["result"][pos])
+        assert example["vrf_output"] == proof["vrf_output"]
+        assert example["proof_path"] == f"/rolls/0/proofs/{pos}/proof"
+
+
+def test_evidence_without_completed_outcomes(document):
+    document["rolls"] = document["rolls"][:1]
+    pending = document["rolls"][0]
+    pending.update(status="pending", result=None, proofs=pending["proofs"][:-1])
+    report = verify_document(document)
+    assert report["verified"] and report["pending"]
+    assert report["evidence"]["beacons"][0]["verified_outcomes"] == 0
+    assert all(
+        die["verified_outcomes"] == 0 and die["example"] is None
+        for die in report["evidence"]["dice"]
+    )
