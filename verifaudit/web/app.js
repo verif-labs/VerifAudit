@@ -220,6 +220,22 @@ const evidenceCopy = {
     limitItems: ["The administrator holding a die’s secret key can predict future rolls after the public value is known.", "A final file cannot establish that the commitments really existed before drand published the value, or that the operator did not discard other sessions or hide the end of a history."],
     matched: "Your separately supplied commitment snapshot matches. It matters if you actually saved it before the public round; this check cannot establish when it was saved.",
     unmatched: "No separately saved commitment snapshot was supplied. To establish the timing yourself, save one before the round is published and compare it with the final export.",
+    confirmed: "The preceding decision is final and the board/history hash is fixed.",
+    freshDraw: "When the next player rolls, the prepared session yields its single verified result.",
+    binding: "Hash of the preceding board and history",
+    claimedObserved: "Receipt seen by game (claimed UTC time)",
+    separateMatch: "Matches the separately supplied commitment",
+    separateMissing: "No separately supplied observation for this roll",
+    freshRand: "A new independent key and future round are committed after the confirmed decision.",
+    freshBeacons: "Every completed roll uses a strictly newer public drand round. The commitment binds the game, player, roll number and exact preceding board and history. The verifier checks these links in the replay.",
+    freshDraws: "Every completed roll has its own verified session and key. Here is the first example for each player. Select any public round above to inspect its signed value; the original JSON contains every proof.",
+    chooseRound: "Choose a public round",
+    freshProven: "Each roll uses a new public round and a new key bound to the preceding confirmed game history.",
+    freshLimit: "The next roll can be predicted by the holder of its secret key after its beacon appears; the honest game waits until the previous decision is final before making that commitment.",
+    freshObservation: "Matching independent observations",
+    freshUnmatched: "No separately captured commitments supplied. Download the browser's observed commitments file (Compromisos) from Parchis and provide it here. It can corroborate the commitments you saw before publication.",
+    freshTime: "A matching file does not establish when you actually saved it; a final export alone cannot prove independent timing or detect hidden discarded sessions.",
+    exampleRound: "Public round of this example",
     jump: "See public randomness and how it was verified ↓"
   },
   es: {
@@ -253,6 +269,22 @@ const evidenceCopy = {
     limitItems: ["El administrador que tiene la clave secreta de un dado puede anticipar las tiradas futuras cuando ya se conoce el valor público.", "Un archivo final no permite demostrar que los compromisos existieran realmente antes de la publicación de drand, ni que el operador no haya descartado otras sesiones u ocultado el final de un historial."],
     matched: "El compromiso inicial que has aportado por separado coincide. Es relevante si lo guardaste antes de la ronda pública; la comprobación no demuestra cuándo lo guardaste.",
     unmatched: "No has aportado un compromiso inicial guardado por separado. Para comprobar tú mismo el momento del compromiso, guárdalo antes de que se publique la ronda y compáralo con el archivo final.",
+    confirmed: "La decisión anterior queda confirmada y se fija la huella del tablero y del historial.",
+    freshDraw: "Cuando el siguiente jugador tira, la sesión preparada devuelve su único resultado aceptado.",
+    binding: "Huella del tablero e historial anteriores",
+    claimedObserved: "Recepción del compromiso por el juego (hora UTC declarada)",
+    separateMatch: "Coincide con el compromiso aportado por separado",
+    separateMissing: "Sin observación aportada por separado para esta tirada",
+    freshRand: "Tras confirmar la última decisión, compromete una clave independiente y una ronda futura para cada tirada.",
+    freshBeacons: "Cada tirada completada utiliza una ronda pública de drand estrictamente posterior. El compromiso vincula partida, jugador, número de tirada y el tablero e historial anteriores. El verificador comprueba ese orden al reconstruir la partida.",
+    freshDraws: "Cada tirada completada tiene su propia sesión y clave verificadas. Aquí tienes el primer ejemplo de cada jugador. Selecciona cualquier ronda pública arriba para ver su valor firmado; el JSON original contiene todas las pruebas.",
+    chooseRound: "Selecciona una ronda pública",
+    freshProven: "Cada tirada usa una nueva ronda pública y una clave nueva vinculadas al historial confirmado anterior.",
+    freshLimit: "Quien tiene la clave secreta puede anticipar la próxima tirada cuando se publica su ronda. El juego espera a confirmar la decisión anterior antes de crear ese compromiso.",
+    freshObservation: "Compromisos observados independientemente que coinciden",
+    freshUnmatched: "No has aportado compromisos capturados por separado. Descarga el archivo de compromisos observados (Compromisos) desde Parchis y súbelo aquí. Permite contrastar lo que tu navegador recibió antes de la publicación.",
+    freshTime: "La coincidencia del archivo no demuestra cuándo lo guardaste. Un archivo final por sí solo no prueba el momento de observación ni detecta sesiones descartadas y ocultas.",
+    exampleRound: "Ronda pública de este ejemplo",
     jump: "Ver la aleatoriedad pública y cómo se ha verificado ↓"
   }
 };
@@ -286,6 +318,11 @@ function renderEvidence(report) {
   $("evidence-es").setAttribute("aria-pressed", String(evidenceLanguage === "es"));
   for (const [id, value] of [["evidence-title", t.title], ["evidence-intro", t.intro], ["beacons-title", t.beaconsTitle], ["beacons-intro", t.beaconsIntro], ["chain-title", t.chain], ["draws-title", t.drawsTitle], ["draws-intro", t.drawsIntro]]) $(id).textContent = value;
   const game = report.scope === "game";
+  const perRoll = evidence.mode === "per-roll";
+  if(perRoll) {
+    $("beacons-intro").textContent=t.freshBeacons;
+    $("draws-intro").textContent=t.freshDraws;
+  }
   const total = evidence.dice.reduce((sum, die) => sum + die.verified_outcomes, 0);
   const count = (n, singular, plural) => integer.format(n) + " " + (n === 1 ? singular : plural);
   const colorNames = evidenceLanguage === "es" ? {yellow:"amarillo", blue:"azul", red:"rojo", green:"verde"} : {};
@@ -295,30 +332,62 @@ function renderEvidence(report) {
   }));
   const flow = $("evidence-flow");
   flow.classList.toggle("dice-only", !game);
-  flow.setAttribute("aria-label", t.flowLabel);
-  const nodes = [
+  flow.setAttribute("aria-label", perRoll?(evidenceLanguage==="es"?"Desde la decisión confirmada hasta la tirada":"From confirmed decision to roll"):t.flowLabel);
+  const nodes = perRoll ? [
+    ["Parchis", t.confirmed, "✓ " + t.recorded],
+    ["VerifRand", t.freshRand, count(total, t.oneKey, t.keys)],
+    ["drand · Quicknet", t.drand, count(evidence.beacons.length, t.oneRound, t.rounds)],
+    ["VerifDices", t.freshDraw, count(total, t.oneResult, t.results)]
+  ] : [
     ["drand · Quicknet", t.drand, count(evidence.beacons.length, t.oneRound, t.rounds)],
     ["VerifRand", t.rand, count(evidence.dice.length, t.oneKey, t.keys)],
     ["VerifDices", t.dices, count(total, t.oneResult, t.results)]
   ];
-  if (game) nodes.push(["Parchis", t.game, "✓ " + t.recorded]);
+  if (game && !perRoll) nodes.push(["Parchis", t.game, "✓ " + t.recorded]);
   for (const [title, body, value] of nodes) {
     const node = make("li");
     node.append(make("strong", title), make("p", body), make("p", value, "flow-value"));
     flow.append(node);
   }
   $("evidence-independent").append(make("strong", t.independentTitle), make("p", t.independent), evidenceLink(t.website, chain.website_url));
-  for (const record of evidence.beacons) {
+  function beaconCard(record) {
     const card = make("article", undefined, "evidence-card");
     card.append(make("h4", t.round + " " + record.round),
       make("span", t.signatureValid, "evidence-passed"));
     const date = new Date(record.scheduled_at_ms);
     card.append(make("p", t.scheduled + ": " + (Number.isFinite(date.getTime()) ? date.toISOString() : record.scheduled_at_ms)),
       make("p", t.usedBy + ": " + record.dice.map(id => names.get(id)).join(", ") + " · " + count(record.verified_outcomes, t.oneResult, t.results)));
+    if(record.roll) {
+      const r=record.roll;
+      card.append(make("p", t.example+" #"+r.index+" → "+t.shown+": "+faceLabel(r.value),"example-face"));
+      card.append(make("p", t.claimedObserved+": "+(Number.isFinite(new Date(r.observed_at_ms).getTime())?new Date(r.observed_at_ms).toISOString():r.observed_at_ms)));
+      card.append(make("p",r.independently_matched?t.separateMatch:t.separateMissing));
+    }
     card.append(proofValues([[t.randomness, record.randomness], [t.signature, record.signature]]));
+    if(record.roll) {
+      const r=record.roll, details=make("details",undefined,"evidence-details");
+      details.append(make("summary",t.details),proofValues([[t.binding,r.binding],[t.session,r.session_id],[t.receipt,r.receipt_id],[t.dieKey,r.public_key],[t.path,r.proof_path]]));
+      card.append(details);
+    }
     const links = make("div", undefined, "evidence-actions");
     links.append(evidenceLink(t.publicRecord, record.url), evidenceLink(t.mirror, record.mirror_url));
-    card.append(links); $("beacons-grid").append(card);
+    card.append(links); return card;
+  }
+  let roundSelect=null;
+  if(perRoll && evidence.beacons.length>1) {
+    const wrap=make("div",undefined,"round-picker");
+    const label=make("label",t.chooseRound);label.htmlFor="round-select";
+    roundSelect=make("select");roundSelect.id="round-select";
+    for(const [i, record] of evidence.beacons.entries()) {
+      const option=make("option", "#"+(i+1)+" · "+t.round+" "+record.round+" · "+record.dice.map(id=>names.get(id)).join(", "));
+      option.value=String(record.round);roundSelect.append(option);
+    }
+    const result=make("div");
+    const show=()=>result.replaceChildren(beaconCard(evidence.beacons[roundSelect.selectedIndex]));
+    roundSelect.addEventListener("change",show);
+    wrap.append(label,roundSelect,result);$("beacons-grid").append(wrap);show();
+  } else {
+    for(const record of evidence.beacons) $("beacons-grid").append(beaconCard(record));
   }
   $("chain-evidence").append(proofValues([[t.chainHash, chain.hash], [t.publicKey, chain.public_key], [t.scheme, chain.scheme]]));
   const links = make("div", undefined, "evidence-actions");
@@ -326,9 +395,14 @@ function renderEvidence(report) {
   $("chain-evidence").append(links);
   for (const die of evidence.dice) {
     const card = make("article", undefined, "evidence-card");
-    card.append(make("h4", names.get(die.id)), make("p", count(die.verified_outcomes, t.oneResult, t.results) + " · " + die.face_positions + " " + t.faces + " · " + t.round + " " + die.round));
+    card.append(make("h4", names.get(die.id)), make("p", count(die.verified_outcomes, t.oneResult, t.results) + " · " + die.face_positions + " " + t.faces + " · " + (perRoll?t.exampleRound:t.round) + " " + die.round));
     const example = die.example;
     if (example) {
+      if(perRoll && roundSelect) {
+        const jump=make("button", t.exampleRound+": "+die.round,"round-jump");
+        jump.type="button";jump.addEventListener("click",()=>{roundSelect.value=String(die.round);roundSelect.dispatchEvent(new Event("change"));roundSelect.scrollIntoView({block:"center"});roundSelect.focus();});
+        card.append(jump);
+      }
       card.append(make("p", t.example + " #" + example.index + " → " + t.mapped + " " + example.face_index + " → " + t.shown + ": " + faceLabel(example.face), "example-face"));
     } else card.append(make("p", t.noRolls));
     const details = make("details", undefined, "evidence-details");
@@ -339,7 +413,13 @@ function renderEvidence(report) {
   }
   const proven = [...t.provenItems], limited = [...t.limitItems];
   if (game) proven.push(t.gameProven);
-  limited.push(report.observation_matched ? t.matched : t.unmatched);
+  if(perRoll) {
+    proven.push(t.freshProven);
+    limited[0]=t.freshLimit;
+    limited.push(report.observation_matched ?
+      t.freshObservation+": "+evidence.observation_count+"/"+evidence.commitment_count+". "+t.freshTime :
+      t.freshUnmatched+" "+t.freshTime);
+  } else limited.push(report.observation_matched ? t.matched : t.unmatched);
   for (const [title, items] of [[t.proven, proven], [t.limits, limited]]) {
     const card = make("div"), list = make("ul");
     for (const item of items) list.append(make("li", item));

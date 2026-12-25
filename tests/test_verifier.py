@@ -1,8 +1,10 @@
 import copy
+import hashlib
 import json
 
 import pytest
-from verifcrypto import vrf
+from py_arkworks_bls12381 import G1Point, G2Point, Scalar
+from verifcrypto import drand, vrf
 from verifcrypto.drand import CHAIN_HASH, GENESIS_MS, Beacon, round_time_ms
 from verifcrypto.session import (
     SessionAnchor,
@@ -16,6 +18,7 @@ from verifcrypto.session import (
 from verifaudit import verify_document
 from verifaudit.adapters import parchis_rules as rules
 from verifaudit.adapters.parchis import ALGORITHM, ParchisAudit, configuration, session_id
+from verifaudit.adapters.parchis_binding import ZERO_HISTORY, advance_history, roll_identity
 from verifaudit.cli import main
 from verifaudit.document import parse_document
 
@@ -32,71 +35,111 @@ BEACON = Beacon(
 ROOM = "a" * 32
 
 
-def generate_audit(max_rolls=12, colors=None, bots=(), beacons=None):
+# Use a synthetic network only in this test module for long matches across
+# hundreds of distinct BLS-signed rounds. The generic tests still use BEACON.
+TEST_SCALAR = Scalar.from_be_bytes((17).to_bytes(32, "big"))
+
+
+@pytest.fixture(scope="module", autouse=True)
+def test_network():
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(
+            drand, "PUBLIC_KEY", (G2Point() * TEST_SCALAR).to_compressed_bytes().hex()
+        )
+        drand._public_key_and_generator.cache_clear()
+        drand._verify_signature.cache_clear()
+        yield
+    drand._public_key_and_generator.cache_clear()
+    drand._verify_signature.cache_clear()
+
+
+def beacon_for(number):
+    message = hashlib.sha256(number.to_bytes(8, "big")).digest()
+    signature = (G1Point.hash_to_curve(message, drand.DST) * TEST_SCALAR).to_compressed_bytes()
+    return Beacon(
+        round=number, signature=signature.hex(), randomness=hashlib.sha256(signature).hexdigest()
+    )
+
+
+def generate_audit(max_rolls=12, colors=None, bots=()):
     colors = colors or ["yellow", "red"]
-    commitments, sessions, keys, anchors = {}, {}, {}, {}
-    for i, color in enumerate(colors, start=1):
-        key = i.to_bytes(32, "big")
+    game = rules.new_game(colors)
+    counters = dict.fromkeys(colors, 0)
+    events = []
+    history = ZERO_HISTORY
+
+    def append(event):
+        nonlocal history
+        events.append(event)
+        history = advance_history(history, event)
+
+    def prepare():
+        reservation = roll_identity(ROOM, game, counters, history)
+        sequence = reservation["sequence"]
+        beacon = beacon_for(sequence)
+        scheduled = round_time_ms(sequence)
+        key = sequence.to_bytes(32, "big")
         public_key = vrf.public_key_for(key).hex()
-        config = configuration(ROOM, color)
+        config = configuration(ROOM, reservation)
         sid = session_id(config)
-        beacon = beacons[color] if beacons else BEACON
-        scheduled = round_time_ms(beacon.round)
-        request = SessionRequest(context=f"verifdices:v1:{sid}:0", round=beacon.round)
+        request = SessionRequest(context=f"verifdices:v1:{sid}:0", round=sequence)
         receipt = SessionReceipt(
             id=session_commitment(request, public_key),
-            index=i,
+            index=sequence,
             request=request,
             public_key=public_key,
             committed_at_ms=scheduled - 1000,
             scheduled_at_ms=scheduled,
         )
         anchor = SessionAnchor(receipt=receipt, beacon=beacon)
-        keys[color] = key
-        anchors[color] = anchor
-        commitments[color] = {
-            "id": sid,
-            "algorithm": ALGORITHM,
-            "configuration": config,
-            "round": beacon.round,
-            "status": "committed",
-            "dice": [
-                {
-                    "position": 0,
-                    "receipt": receipt.model_dump(),
-                    "anchor": None,
-                    "observed_at_ms": scheduled - 500,
-                }
-            ],
-        }
-        sessions[color] = copy.deepcopy(commitments[color])
-        sessions[color]["status"] = "ready"
-        sessions[color]["dice"][0]["anchor"] = anchor.model_dump()
+        reservation.update(
+            prepared_at_ms=scheduled - 1100,
+            observed_at_ms=scheduled - 500,
+            requested_at_ms=None,
+            commitment={
+                "id": sid,
+                "algorithm": ALGORITHM,
+                "configuration": config,
+                "round": sequence,
+                "status": "committed",
+                "dice": [
+                    {
+                        "position": 0,
+                        "receipt": receipt.model_dump(),
+                        "anchor": None,
+                        "observed_at_ms": scheduled - 500,
+                    }
+                ],
+            },
+        )
+        return reservation, anchor, key
 
-    game = rules.new_game(colors)
-    counters = dict.fromkeys(colors, 0)
-    events = []
     while game["phase"] != "finished" and sum(counters.values()) < max_rolls:
         color = game["turn"]
         if game["phase"] in ("opening", "roll"):
+            reservation, anchor, key = prepare()
+            reservation["requested_at_ms"] = anchor.receipt.scheduled_at_ms
+            session = copy.deepcopy(reservation["commitment"])
+            session["status"] = "ready"
+            session["dice"][0]["anchor"] = anchor.model_dump()
             purpose = game["phase"]
             counters[color] += 1
             index = counters[color]
-            proof = make_session_proof(
-                anchors[color], SessionDrawRequest(index=index, min=0, max=5), keys[color]
-            )
+            proof = make_session_proof(anchor, SessionDrawRequest(index=1, min=0, max=5), key)
             face = proof.result + 1
             rules.apply_roll(game, face)
-            events.append(
+            append(
                 {
                     "type": "roll",
                     "color": color,
                     "index": index,
                     "value": face,
                     "purpose": purpose,
+                    "reservation": reservation,
+                    "session": session,
                     "proof": {
-                        "session_id": sessions[color]["id"],
-                        "roll": index,
+                        "session_id": session["id"],
+                        "roll": 1,
                         "status": "complete",
                         "result": [face],
                         "proofs": [{"position": 0, "proof": proof.model_dump()}],
@@ -104,8 +147,6 @@ def generate_audit(max_rolls=12, colors=None, bots=(), beacons=None):
                     "notes": game["notes"],
                 }
             )
-        # Resolve all forced movements exactly like the server. For genuine
-        # choices, use a deterministic fixture policy (not a cryptographic draw).
         while game["phase"] == "move":
             color = game["turn"]
             bot = color in bots
@@ -117,8 +158,9 @@ def generate_audit(max_rolls=12, colors=None, bots=(), beacons=None):
                 if forced is not None
                 else max(rules.legal_moves(game), key=lambda m: m["to"])["piece"]
             )
+            before = copy.deepcopy(game["positions"])
             rules.apply_move(game, piece)
-            events.append(
+            append(
                 {
                     "type": "move",
                     "color": color,
@@ -126,17 +168,33 @@ def generate_audit(max_rolls=12, colors=None, bots=(), beacons=None):
                     "automatic": not bot and forced is not None,
                     **({"bot": True} if bot else {}),
                     "notes": game["notes"],
+                    "motion": {"before": before, "after": copy.deepcopy(game["positions"])},
                 }
             )
+    pending = prepare()[0] if game["phase"] in ("opening", "roll") else None
     return {
         "format": ParchisAudit.format,
         "room": ROOM,
         "players": [{"color": color, "name": f"Player {i + 1}"} for i, color in enumerate(colors)],
-        "commitments": commitments,
-        "sessions": sessions,
         "events": events,
         "game": game,
-        "pending": None,
+        "pending": pending,
+    }
+
+
+def observation_for(document):
+    records = [event["reservation"] for event in document["events"] if event["type"] == "roll"]
+    return {
+        "format": "parchis-observations-v1",
+        "room": document["room"],
+        "observations": [
+            {
+                "sequence": r["sequence"],
+                "commitment": copy.deepcopy(r["commitment"]),
+                "observed_at_ms": r["observed_at_ms"],
+            }
+            for r in records
+        ],
     }
 
 
@@ -159,7 +217,7 @@ def failed(report, stage):
 
 
 def test_valid_incomplete_and_saved_observation(document):
-    observation = {key: copy.deepcopy(document[key]) for key in ("format", "room", "commitments")}
+    observation = observation_for(document)
     report = verify_document(document, observation)
     assert report["verified"] and report["observation_matched"]
     assert not report["complete"]
@@ -211,7 +269,7 @@ def test_statistics_zero_rolls(max_rolls):
 
 
 def test_wrong_observation(document):
-    observation = {key: copy.deepcopy(document[key]) for key in ("format", "room", "commitments")}
+    observation = observation_for(document)
     observation["room"] = "b" * 32
     failed(verify_document(document, observation), "observation")
 
@@ -224,14 +282,14 @@ def test_legacy_and_unknown_formats(document):
 
 
 def test_manifest_substitution(document):
-    document["sessions"]["yellow"]["dice"][0]["receipt"]["public_key"] = document["sessions"][
-        "red"
+    document["events"][0]["session"]["dice"][0]["receipt"]["public_key"] = document["events"][1][
+        "session"
     ]["dice"][0]["receipt"]["public_key"]
     failed(verify_document(document), "commitments")
 
 
 def test_beacon_signature(document):
-    anchor = document["sessions"]["yellow"]["dice"][0]["anchor"]
+    anchor = document["events"][0]["session"]["dice"][0]["anchor"]
     # Preserve the signature hash relation while supplying an invalid point.
     import hashlib
 
@@ -242,7 +300,7 @@ def test_beacon_signature(document):
 
 
 def test_claimed_commitment_time(document):
-    receipt = document["commitments"]["yellow"]["dice"][0]["receipt"]
+    receipt = document["events"][0]["reservation"]["commitment"]["dice"][0]["receipt"]
     receipt["committed_at_ms"] = receipt["scheduled_at_ms"]
     failed(verify_document(document), "commitments")
 
@@ -260,7 +318,7 @@ def test_vrf_tampered(document):
 
 def test_index_gap(document):
     document["events"][0]["index"] += 1
-    failed(verify_document(document), "rolls")
+    failed(verify_document(document), "commitments")
 
 
 def test_roll_omitted(document):
@@ -315,12 +373,7 @@ def test_final_state_tampered(document):
 
 
 def test_pending_action(document):
-    game = document["game"]
-    color = game["turn"]
-    index = (
-        sum(event["type"] == "roll" and event["color"] == color for event in document["events"]) + 1
-    )
-    document["pending"] = {"color": color, "index": index, "key": f"parchis:{ROOM}:{color}:{index}"}
+    document["pending"]["requested_at_ms"] = document["pending"]["observed_at_ms"]
     assert verify_document(document)["pending"] is True
     document["pending"]["key"] = "different"
     failed(verify_document(document), "game")
@@ -396,15 +449,15 @@ def test_public_evidence_from_verified_parchis(document):
     evidence = report["evidence"]
     assert report["verified"]
     assert evidence["chain"]["hash"] == CHAIN_HASH
-    assert len(evidence["beacons"]) == 1
+    assert len(evidence["beacons"]) == 12
     beacon = evidence["beacons"][0]
     assert beacon["round"] == 1 and beacon["scheduled_at_ms"] == GENESIS_MS
-    assert beacon["randomness"] == BEACON.randomness
-    assert beacon["signature"] == BEACON.signature
+    assert beacon["randomness"] == beacon_for(1).randomness
+    assert beacon["signature"] == beacon_for(1).signature
     assert beacon["url"] == f"https://api.drand.sh/{CHAIN_HASH}/public/1"
     assert beacon["mirror_url"] == f"https://drand.cloudflare.com/{CHAIN_HASH}/public/1"
-    assert beacon["verified_outcomes"] == report["roll_count"]
-    assert beacon["dice"] == ["yellow", "red"]
+    assert beacon["verified_outcomes"] == 1
+    assert beacon["dice"] == ["yellow"]
     for die in evidence["dice"]:
         index, event = next(
             (index, event)
@@ -421,21 +474,22 @@ def test_public_evidence_from_verified_parchis(document):
         assert example["proof_path"] == f"/events/{index}/proof/proofs/0/proof"
 
 
-def test_public_evidence_for_distinct_rounds():
-    # Another historical public Quicknet beacon.
-    later = Beacon(
-        round=35105605,
-        randomness="ad6e04a8a9092f851c72b029c734337252039494df23eb864fe0f44532a4c027",
-        signature=(
-            "93b9d13b0fc1cac01e4593563cc7c565fe187872ee0db3abb1d070c4397168504"
-            "c367801a1eb58888c48feaa6ebe7c6c"
-        ),
-    )
-    document = generate_audit(beacons={"yellow": BEACON, "red": later})
+def test_public_evidence_for_distinct_rounds(document):
     report = verify_document(document)
     assert report["verified"]
     records = report["evidence"]["beacons"]
-    assert [record["round"] for record in records] == [1, later.round]
-    for record, color in zip(records, ("yellow", "red"), strict=True):
-        assert record["dice"] == [color]
-        assert record["verified_outcomes"] == report["rolls"][color]
+    assert [record["round"] for record in records] == list(range(1, 13))
+    assert all(record["verified_outcomes"] == 1 for record in records)
+
+
+def test_wrong_history_binding(document):
+    # A formerly legal move changed in the final export must not allow the
+    # already committed next roll to be reassigned to the altered history.
+    document["events"][0]["reservation"]["binding"] = "f" * 64
+    failed(verify_document(document), "commitments")
+
+
+def test_wrong_observed_receipt(document):
+    observation = observation_for(document)
+    observation["observations"][0]["commitment"] = observation["observations"][1]["commitment"]
+    failed(verify_document(document, observation), "observation")

@@ -31,6 +31,7 @@ class Evidence:
     def __init__(self):
         self.beacons = {}
         self.dice = []
+        self._by_id = {}
 
     def add(
         self,
@@ -55,20 +56,26 @@ class Evidence:
         record = self.beacons[beacon.round]
         record["dice"].append(identifier)
         record["verified_outcomes"] += completed
-        self.dice.append(
-            {
-                "id": identifier,
-                "position": position,
-                "session_id": session.id,
-                "receipt_id": anchor.receipt.id,
-                "public_key": anchor.receipt.public_key,
-                "algorithm": anchor.receipt.algorithm,
-                "round": beacon.round,
-                "face_positions": len(session.configuration.dice[position]),
-                "verified_outcomes": completed,
-                "example": example,
-            }
-        )
+        if identifier in self._by_id:
+            group = self._by_id[identifier]
+            group["verified_outcomes"] += completed
+            group["rounds"].append(beacon.round)
+            return
+        entry = {
+            "id": identifier,
+            "position": position,
+            "session_id": session.id,
+            "receipt_id": anchor.receipt.id,
+            "public_key": anchor.receipt.public_key,
+            "algorithm": anchor.receipt.algorithm,
+            "round": beacon.round,
+            "rounds": [beacon.round],
+            "face_positions": len(session.configuration.dice[position]),
+            "verified_outcomes": completed,
+            "example": example,
+        }
+        self.dice.append(entry)
+        self._by_id[identifier] = entry
 
     def summary(self):
         return {

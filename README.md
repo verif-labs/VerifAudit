@@ -3,7 +3,7 @@
 Open-source auditing and verification toolkit for the VerifLabs ecosystem.
 
 **v0.1.0 — prototype, not independently audited.** Supports the current
-`parchis-audit-v2` export from Parchis and `verifdices-audit-v1` for arbitrary
+`parchis-audit-v3` export from Parchis and `verifdices-audit-v1` for arbitrary
 configured dice sessions. It uses the public
 [VerifCrypto](https://github.com/verif-labs/VerifCrypto) PyPI package, not the
 private Parchis, VerifDices or VerifRand servers, their source repositories,
@@ -34,8 +34,10 @@ complete match:
 verifaudit --require-complete parchis-audit.json
 ```
 
-For a commitment snapshot saved independently before drand published the
-relevant beacon, compare the commitments with the final export:
+For Parchis, download **Compromisos** from the game browser (a separate
+collection of receipts that browser saw before publication), or retain an
+audit snapshot with its active pending commitment. Compare the observed
+commitments with the final export:
 
 ```bash
 verifaudit --observed before.json parchis-audit.json
@@ -107,12 +109,14 @@ Successful reports also include an `evidence` object, shared by the CLI and
 web API. The web report shows a plain-language explanation (English or Spanish,
 automatically selected from the browser language), a diagram from drand through
 VerifRand and VerifDices to the application, and the actual public Quicknet
-rounds used by the audited dice. Each round includes the verified randomness
+rounds used by the audited dice. For Parchis every completed throw uses a strictly newer round; the UI has a
+round selector to avoid rendering hundreds of individual cards. Each round includes the verified randomness
 and BLS signature, its scheduled publication time, the dice and completed
 outcomes linked to it, and two independent public HTTP endpoints for comparison.
 Network identity and public key are taken from the pinned VerifCrypto constants.
-Each die includes its commitment, public key, and one example of a verified
-completed roll, including the VRF proof, selected face index and JSON Pointer
+In Parchis the per-player evidence groups all fresh sessions and displays the
+first example; for generic dice it identifies the single committed session.
+Each example includes its commitment, public key and verified completed roll, including the VRF proof, selected face index and JSON Pointer
 to the exact proof in the original file. All completed rolls are verified;
 the example is illustrative, not sampling-based verification.
 
@@ -155,7 +159,16 @@ anonymous Internet traffic; add authentication/rate limits before hosting.
 
 ## What is verified
 
-- Audit format and committed configuration; for Parchis, player seat order and one D6 session per player.
+- Audit format and committed configuration; for Parchis v3, player seat order and
+  one fresh D6 session per throw. No legacy Parchis formats are accepted.
+- The per-throw reservation binds the room, player, personal and global index,
+  and SHA-256 of the confirmed game state and incremental event-history hash.
+  Each consecutive throw uses a strictly newer Quicknet round and distinct key.
+  The verifier checks the claimed pre-beacon receipt observation and preparation
+  order, and reconstructs the binding from the actual replay.
+- Separately captured Parchis observations (a full or partial collection) are
+  matched to the exact committed receipts. The report states how many match,
+  not that the whole history was observed independently.
 - Configuration-derived VerifDices session IDs, committed public keys and
   receipts, independent player keys, and consistency of commitments.
 - Pinned drand chain signatures, beacon round and randomness digest.
@@ -185,8 +198,9 @@ change; discard obsolete test audits. No legacy audit formats are supported.
 A successful report establishes **consistency of the supplied history**,
 not unconditional fairness. A game or randomness operator could abandon a
 game, hide other sessions, suppress an export or present a consistent prefix.
-The VerifRand administrator can predict future results after the beacon
-because it holds the VRF secret. Claimed timestamps in the JSON are not
+For the Parchis per-roll protocol, the VerifRand administrator can predict
+the prepared next result after its public beacon because it holds the VRF
+secret; generic VerifDices sessions still allow a sequence of draws from one beacon. Claimed timestamps in the JSON are not
 independent timestamps. Player display names are not cryptographically
 authenticated. A saved commitment snapshot only proves that the supplied
 commitments match that snapshot. Players should independently observe the

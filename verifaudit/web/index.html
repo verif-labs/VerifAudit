@@ -26,9 +26,9 @@
             <small>Maximum 16 MiB per file</small>
           </div>
           <details>
-            <summary>Initial commitment snapshot (optional)</summary>
-            <p class="muted">Use a snapshot you independently saved before the drand beacon was published. A matching snapshot does not prove when you saved it.</p>
-            <label for="observed">Commitment snapshot (JSON)</label>
+            <summary>Independently observed commitments (optional)</summary>
+            <p class="muted">Use a separate commitments file saved by your browser (Parchis: Compromisos), or a snapshot you independently saved before the relevant drand beacon was published. A matching file does not prove when you saved it.</p>
+            <label for="observed">Observed commitments (JSON)</label>
             <input id="observed" type="file" accept=".json,application/json">
           </details>
           <button type="submit" id="verify">Verify audit</button>
