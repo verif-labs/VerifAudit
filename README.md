@@ -9,6 +9,9 @@ configured dice sessions. It uses the public
 private Parchis, VerifDices or VerifRand servers, their source repositories,
 API keys or databases.
 
+Requires Python 3.13 or newer. CI tests Python **3.13, 3.14 and 3.15**.
+Installation uses the published VerifCrypto 0.1.1 package from PyPI.
+
 ## Verify a game offline
 
 Save a Parchis audit from **Pruebas** (or the final statistics screen).
@@ -16,7 +19,7 @@ Save a Parchis audit from **Pruebas** (or the final statistics screen).
 ```bash
 git clone https://github.com/verif-labs/VerifAudit.git
 cd VerifAudit
-python3 -m venv .venv
+python3.15 -m venv .venv
 source .venv/bin/activate
 pip install .
 verifaudit /path/to/parchis-audit.json
@@ -192,4 +195,4 @@ ruff format --check .
 python -m pytest -q
 ```
 
-CI runs on Python 3.11–3.13 and builds the Python package. License: Apache-2.0.
+CI runs on Python 3.13–3.15 and builds the Python package. License: Apache-2.0.
