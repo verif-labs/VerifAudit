@@ -5,7 +5,7 @@ import json
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
-from verifcrypto.drand import MAX_SAFE_INTEGER
+from verifcrypto.drand import CHAIN_HASH, MAX_SAFE_INTEGER, BeaconSelection
 from verifcrypto.session import (
     SessionAnchor,
     SessionDrawProof,
@@ -57,6 +57,7 @@ class StrictModel(BaseModel):
 class Configuration(StrictModel):
     context: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,159}$")
     dice: list[Faces] = Field(min_length=1, max_length=MAX_DICE)
+    target: BeaconSelection | None = None
 
     @model_validator(mode="after")
     def check_faces(self):
@@ -70,7 +71,7 @@ class Configuration(StrictModel):
 
 def configuration_id(configuration: Configuration) -> str:
     return hashlib.sha256(
-        canonical({"algorithm": ALGORITHM, **configuration.model_dump()})
+        canonical({"algorithm": ALGORITHM, **configuration.model_dump(exclude_none=True)})
     ).hexdigest()
 
 
@@ -108,7 +109,14 @@ class Roll(StrictModel):
 
 
 def expected_request(session: DiceSession, position: int) -> SessionRequest:
-    return SessionRequest(context=upstream_context(session.id, position), round=session.round)
+    target = session.configuration.target
+    if target is not None and target.round != session.round:
+        raise ValueError("Manifest round differs from committed target")
+    return SessionRequest(
+        context=upstream_context(session.id, position),
+        round=session.round,
+        chain_hash=target.chain_hash if target else CHAIN_HASH,
+    )
 
 
 def expected_draw(session: DiceSession, position: int, index: int) -> SessionDrawRequest:
@@ -128,6 +136,9 @@ def verify_commitments(session: DiceSession, *, ready: bool = True):
         verify_session_receipt(die.receipt)
         if die.receipt.request != expected_request(session, die.position):
             raise ValueError("Die receipt does not match configuration and round")
+        target = session.configuration.target
+        if target and die.receipt.committed_at_ms < target.selected_at_ms:
+            raise ValueError("Receipt predates deterministic beacon selection")
         if die.receipt.id in receipts or die.receipt.public_key in keys:
             raise ValueError("Dice must have independent VerifRand sessions and keys")
         receipts.add(die.receipt.id)

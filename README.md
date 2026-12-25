@@ -3,14 +3,14 @@
 Open-source auditing and verification toolkit for the VerifLabs ecosystem.
 
 **v0.1.0 — prototype, not independently audited.** Supports the current
-`parchis-audit-v4` export from Parchis and `verifdices-audit-v1` for arbitrary
+`parchis-audit-v5` export from Parchis and `verifdices-audit-v1` for arbitrary
 configured dice sessions. It uses the public
 [VerifCrypto](https://github.com/verif-labs/VerifCrypto) PyPI package, not the
 private Parchis, VerifDices or VerifRand servers, their source repositories,
 API keys or databases.
 
 Requires Python 3.13 or newer. CI tests Python **3.13, 3.14 and 3.15**.
-Installation uses the published VerifCrypto 0.1.1 package from PyPI.
+Installation uses the published VerifCrypto 0.1.2 package from PyPI.
 
 ## Verify a game offline
 
@@ -108,12 +108,13 @@ theoretical outcome distributions match.
 Successful reports also include an `evidence` object, shared by the CLI and
 web API. The web report shows a plain-language explanation (English or Spanish,
 automatically selected from the browser language), a diagram from drand through
-VerifRand and VerifDices to the application, and the actual public Quicknet
-rounds used by the audited dice. For Parchis each normal throw or opening batch uses newer rounds; the UI has a
+VerifRand and VerifDices to the application, and the actual public Quicknet or Evmnet
+rounds used by the audited dice. For Parchis each normal throw or opening batch uses a later scheduled beacon; the UI has a
 round selector to avoid rendering hundreds of individual cards. Each round includes the verified randomness
 and BLS signature, its scheduled publication time, the dice and completed
 outcomes linked to it, and two independent public HTTP endpoints for comparison.
 Network identity and public key are taken from the pinned VerifCrypto constants.
+Rounds are identified by chain and round together; the links point to that chain.
 In Parchis the per-player evidence groups all fresh sessions and displays the
 first example; for generic dice it identifies the single committed session.
 Each example includes its commitment, public key and verified completed roll, including the VRF proof, selected face index and JSON Pointer
@@ -159,13 +160,15 @@ anonymous Internet traffic; add authentication/rate limits before hosting.
 
 ## What is verified
 
-- Audit format and committed configuration; for Parchis v4, player seat order and
+- Audit format and committed configuration; for Parchis v5, player seat order and
   one fresh D6 session per throw. No legacy Parchis formats are accepted.
 - The per-throw reservation binds the room, player, personal and global index,
   and SHA-256 of the confirmed game state and incremental event-history hash.
   Each consecutive normal throw or simultaneous opening/tie-break batch uses
-  strictly newer Quicknet rounds and each die has a distinct key. The opening
-  dice may share a round; all commitments must precede the earliest beacon
+  strictly later scheduled beacons and each die has a distinct key. The verifier
+  reconstructs the first eligible Quicknet/Evmnet beacon from the claimed
+  preparation time and the fixed 500 ms margin. The opening dice share one
+  exact target; all commitments must precede the selected beacon
   and the verifier checks the entire candidate batch, including ties.
   The verifier checks the claimed pre-beacon receipt observation and preparation
   order, and reconstructs the binding from the actual replay.

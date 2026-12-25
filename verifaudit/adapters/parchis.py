@@ -1,4 +1,4 @@
-"""Public verification of per-roll, history-bound Parchis v4 commitments."""
+"""Public verification of per-roll, history-bound Parchis v5 commitments."""
 
 import copy
 import re
@@ -13,6 +13,7 @@ from verifaudit.adapters.parchis_binding import (
     pending_items,
     roll_groups,
     roll_identity,
+    valid_target,
 )
 from verifaudit.dice import ALGORITHM as ALGORITHM
 from verifaudit.dice import (
@@ -42,7 +43,7 @@ def session_id(config):
 
 
 class ParchisAudit:
-    format = "parchis-audit-v4"
+    format = "parchis-audit-v5"
     scope = "game"
 
     def __init__(self, data, observed=None):
@@ -86,8 +87,8 @@ class ParchisAudit:
 
     def verify_commitments(self):
         keys, ids = set(), set()
-        last_round = 0
         last_scheduled = 0
+        last_requested = 0
 
         sequences = set()
 
@@ -100,9 +101,10 @@ class ParchisAudit:
             sequences.add(seq)
             require(
                 type(reservation["prepared_at_ms"]) is int
-                and reservation["prepared_at_ms"] >= last_scheduled,
+                and reservation["prepared_at_ms"] >= max(last_scheduled, last_requested),
                 "Claimed preparation precedes previous beacon",
             )
+            require(valid_target(reservation), "Invalid deterministic beacon choice")
             requested = reservation["requested_at_ms"]
             require(
                 (requested is None and not completed)
@@ -122,7 +124,10 @@ class ParchisAudit:
                 "Incorrect pre-beacon dice commitment",
             )
             receipt = before.dice[0].receipt
-            require(before.round > last_round, "Each batch must use a strictly newer drand round")
+            require(
+                receipt.scheduled_at_ms > last_scheduled,
+                "Each batch must use a strictly newer drand beacon",
+            )
             observed = reservation["observed_at_ms"]
             require(
                 type(observed) is int
@@ -144,7 +149,11 @@ class ParchisAudit:
             return None
 
         def finish_group(reservations):
-            nonlocal last_round, last_scheduled
+            nonlocal last_scheduled, last_requested
+            require(
+                all(p["target"] == reservations[0]["target"] for p in reservations),
+                "Opening batch target differs",
+            )
             if len(reservations) > 1:
                 require(
                     len({p["requested_at_ms"] for p in reservations}) == 1,
@@ -160,10 +169,12 @@ class ParchisAudit:
                     and max(p["prepared_at_ms"] for p in reservations) < min(times),
                     "All opening commitments must precede the earliest beacon",
                 )
-                last_round = max(p["commitment"]["round"] for p in committed)
                 last_scheduled = max(times)
             if any(p["requested_at_ms"] is not None for p in reservations):
                 require(len(committed) == len(reservations), "Requested batch is not committed")
+                last_requested = max(
+                    p["requested_at_ms"] for p in reservations if p["requested_at_ms"] is not None
+                )
 
         for pos, event in enumerate(self.data["events"]):
             require(event["type"] in ("roll", "move"), f"Event {pos + 1}: unknown action")
@@ -341,13 +352,14 @@ class ParchisAudit:
             reservation = event["reservation"]
             evidence.add(event["color"], session, 0, 1, self.examples[pos])
             receipt = session.dice[0].receipt
-            evidence.beacons[session.round].setdefault("rolls", []).append(
+            evidence.beacons[(receipt.chain_hash, session.round)].setdefault("rolls", []).append(
                 {
                     "color": event["color"],
                     "sequence": reservation["sequence"],
                     "index": event["index"],
                     "value": event["value"],
                     "binding": reservation["binding"],
+                    "target": reservation["target"],
                     "session_id": session.id,
                     "receipt_id": receipt.id,
                     "public_key": receipt.public_key,

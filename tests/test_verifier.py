@@ -23,6 +23,7 @@ from verifaudit.adapters.parchis_binding import (
     advance_history,
     opening_identities,
     roll_identity,
+    target_for,
 )
 from verifaudit.cli import main
 from verifaudit.document import parse_document
@@ -84,6 +85,7 @@ def generate_audit(max_rolls=12, colors=None, bots=()):
         scheduled = round_time_ms(number)
         key = sequence.to_bytes(32, "big")
         public_key = vrf.public_key_for(key).hex()
+        reservation["target"] = target_for(scheduled - 1100)
         config = configuration(ROOM, reservation)
         sid = session_id(config)
         request = SessionRequest(context=f"verifdices:v1:{sid}:0", round=number)
