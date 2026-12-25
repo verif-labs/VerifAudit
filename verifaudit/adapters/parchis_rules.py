@@ -143,6 +143,39 @@ def forced_piece(game: dict) -> int | None:
     return None
 
 
+def protected(color: str, progress: int) -> bool:
+    """Track safes, the private final corridor and goal are protected."""
+    cell = location(color, progress)
+    return progress == GOAL or (cell is not None and (cell[0] != "track" or cell[1] in SAFE))
+
+
+def bot_piece(game: dict) -> int | None:
+    """Choose a legal move, without using any additional randomness."""
+    moves = legal_moves(game)
+    if not moves:
+        return None
+    color = game["turn"]
+    positions = game["positions"][color]
+
+    def priority(move: dict) -> tuple[int, int, int]:
+        piece = move["piece"]
+        origin = positions[piece]
+        if move["capture"]:
+            rank = 3
+        elif protected(color, move["to"]):
+            rank = 2
+        elif not protected(color, origin):
+            rank = 1
+        else:
+            rank = 0
+        # If every legal piece is protected and none can reach safety or
+        # capture, expose the least advanced one instead.
+        # The lowest piece index breaks exact ties.
+        return rank, origin if rank else -origin, -piece
+
+    return max(moves, key=priority)["piece"]
+
+
 def advance_turn(game: dict) -> None:
     color = game["turn"]
     if game["last_roll"]["value"] != 6:

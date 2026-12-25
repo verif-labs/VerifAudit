@@ -161,13 +161,18 @@ class ParchisAudit:
             else:
                 automatic = event.get("automatic", False)
                 require(type(automatic) is bool, "Invalid automatic move flag")
-                forced = rules.forced_piece(game)
-                # The server always resolves forced moves itself in the same commit.
-                require(
-                    automatic == (forced is not None), "Incorrect automatic move classification"
-                )
-                if automatic:
-                    require(event["piece"] == forced, "Incorrect forced move")
+                bot = event.get("bot", False)
+                require(type(bot) is bool and not (bot and automatic), "Invalid bot move flag")
+                if bot:
+                    require(event["piece"] == rules.bot_piece(game), "Incorrect bot move")
+                else:
+                    forced = rules.forced_piece(game)
+                    # The server always resolves forced moves itself in the same commit.
+                    require(
+                        automatic == (forced is not None), "Incorrect automatic move classification"
+                    )
+                    if automatic:
+                        require(event["piece"] == forced, "Incorrect forced move")
                 rules.apply_move(game, event["piece"])
             require(
                 game["notes"] == event["notes"], f"Event {pos + 1}: outcome differs from replay"
