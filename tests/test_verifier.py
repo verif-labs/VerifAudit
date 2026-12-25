@@ -32,7 +32,7 @@ BEACON = Beacon(
 ROOM = "a" * 32
 
 
-def generate_audit(max_rolls=12, colors=None):
+def generate_audit(max_rolls=12, colors=None, bots=()):
     colors = colors or ["yellow", "red"]
     commitments, sessions, keys, anchors = {}, {}, {}, {}
     for i, color in enumerate(colors, start=1):
@@ -106,9 +106,12 @@ def generate_audit(max_rolls=12, colors=None):
         # choices, use a deterministic fixture policy (not a cryptographic draw).
         while game["phase"] == "move":
             color = game["turn"]
+            bot = color in bots
             forced = rules.forced_piece(game)
             piece = (
-                forced
+                rules.bot_piece(game)
+                if bot
+                else forced
                 if forced is not None
                 else max(rules.legal_moves(game), key=lambda m: m["to"])["piece"]
             )
@@ -118,7 +121,8 @@ def generate_audit(max_rolls=12, colors=None):
                     "type": "move",
                     "color": color,
                     "piece": piece,
-                    "automatic": forced is not None,
+                    "automatic": not bot and forced is not None,
+                    **({"bot": True} if bot else {}),
                     "notes": game["notes"],
                 }
             )
@@ -273,6 +277,33 @@ def test_automatic_move_flag(document):
     )
     move["automatic"] = False
     failed(verify_document(document), "game")
+
+
+@pytest.mark.parametrize("bots", [("yellow",), ("yellow", "red")])
+def test_bot_match(bots):
+    data = generate_audit(max_rolls=2000, bots=bots)
+    assert data["game"]["phase"] == "finished"
+    assert {e["color"] for e in data["events"] if e.get("bot")} == set(bots)
+    report = verify_document(data)
+    assert report["verified"] and report["complete"]
+    assert report["statistics"]["total"] == sum(report["rolls"].values())
+
+
+def test_bot_move_classification():
+    data = generate_audit(max_rolls=30, bots=("yellow",))
+    for field, value in (("automatic", True), ("bot", "true"), ("piece", 4)):
+        altered = copy.deepcopy(data)
+        next(e for e in altered["events"] if e.get("bot"))[field] = value
+        failed(verify_document(altered), "game")
+
+
+def test_protected_fallback_uses_least_advanced():
+    game = rules.new_game(["yellow", "red"])
+    game["phase"] = "roll"
+    game["positions"]["yellow"] = [17, 7, -1, -1]
+    game["positions"]["red"] = [-1] * 4
+    rules.apply_roll(game, 2)
+    assert rules.bot_piece(game) == 1
 
 
 def test_final_state_tampered(document):

@@ -137,16 +137,19 @@ anonymous Internet traffic; add authentication/rate limits before hosting.
 - Contiguous per-player/session indices, with no gaps, duplicates or reordering
   in the supplied export.
 - For Parchis, independent replay from the initial game state: opening/tie-breaks,
-  turns, automatic and manual moves, safe squares, barriers, capture and goal
-  bonuses, three-six penalty, final positions and winner.
+  turns, forced, manual and bot moves, safe squares, barriers, capture and goal
+  bonuses, three-six penalty, final positions and winner. A marked bot move
+  must follow the deterministic capture, safety, most-advanced exposed piece,
+  or least-advanced protected piece strategy, in that order. The bot marker
+  itself is not a cryptographic proof that a bot rather than a human acted.
 - Pending roll metadata and consistency of the optional observed commitments.
 
 The public wire-protocol models and validators follow the VerifDices v1 specification;
 VerifCrypto performs the cryptographic verification.
 
 The isolated rules adapter is the deterministic, Apache-2.0 Parchis rules
-implementation corresponding to the current Parchis audit format (source
-revision `edbd3b42be3429b3dfcb074b203392cb81a1b951`), not the game server.
+implementation corresponding to the current Parchis audit format, including
+the per-player bot strategy, not the game server.
 Until production, Parchis and its adapter must evolve together when the rules
 change; discard obsolete test audits. No legacy audit formats are supported.
 
