@@ -1,3 +1,192 @@
 # VerifAudit
 
-Independent verification toolkit for the VerifLabs ecosystem.
+Open-source auditing and verification toolkit for the VerifLabs ecosystem.
+
+**v0.1.0 — prototype, not independently audited.** Supports the current
+`parchis-audit-v2` export from Parchis and `verifdices-audit-v1` for arbitrary
+configured dice sessions. It uses the public
+[VerifCrypto](https://github.com/verif-labs/VerifCrypto) PyPI package, not the
+private Parchis, VerifDices or VerifRand servers, their source repositories,
+API keys or databases.
+
+## Verify a game offline
+
+Save a Parchis audit from **Pruebas** (or the final statistics screen).
+
+```bash
+git clone https://github.com/verif-labs/VerifAudit.git
+cd VerifAudit
+python3 -m venv .venv
+source .venv/bin/activate
+pip install .
+verifaudit /path/to/parchis-audit.json
+```
+
+The command prints a JSON report, and exits 0 for a valid audit, 1 for an invalid
+audit. `verified: true` means the supplied history is valid. `complete: true`
+means that history also contains a legal game-ending victory. To require a
+complete match:
+
+```bash
+verifaudit --require-complete parchis-audit.json
+```
+
+For a commitment snapshot saved independently before drand published the
+relevant beacon, compare the commitments with the final export:
+
+```bash
+verifaudit --observed before.json parchis-audit.json
+```
+
+Match success does not establish when the snapshot was saved. Observe the
+scheduled time with your own trusted clock before the beacon is available.
+
+## Verify arbitrary VerifDices sessions
+
+VerifDices exposes a ready session manifest and ordered history through its
+public GET endpoints. Create a self-contained audit envelope by collecting
+the manifest and **every history page from index 1**, for example for a
+session with up to 100 roll requests:
+
+```bash
+URL=http://localhost:8001
+ID=YOUR_SESSION_ID
+curl -fsS "$URL/api/v1/sessions/$ID" > session.json
+curl -fsS "$URL/api/v1/sessions/$ID/history?after=0&limit=100" > rolls.json
+jq -n --slurpfile session session.json --slurpfile rolls rolls.json \
+  '{format:"verifdices-audit-v1",session:$session[0],rolls:$rolls[0]}' > dice-audit.json
+verifaudit dice-audit.json
+```
+
+For longer histories, fetch further pages using the last roll index as
+`after` and concatenate them in order. Never silently omit a page. An
+optional `--observed committed.json` accepts the independently saved initial
+VerifDices session manifest. The same envelope works in the web interface.
+
+The explicit format lets VerifAudit select the verifier without guessing
+unknown JSON schemas. All configured dice (1–16) and ordered face arrays
+(1–256 positions) supported by the VerifDices v1 protocol are accepted, including
+D6, D20, repeated labels and arbitrary allowed JSON values. Each complete
+roll has one proof per die with exact committed bounds. A terminal pending
+roll's existing proofs are verified but excluded from the statistics.
+
+A valid VerifDices history establishes only dice-proof and sequence integrity;
+there is no application board, winner or game completion to verify. The
+report says `scope: "dice"`, `complete: false`; `roll_count` counts completed
+requests, whereas `statistics.total` counts individual verified dice outcomes.
+Use the application-specific audit (such as Parchis) for replay or
+`--require-complete`.
+
+## Optional local browser interface
+
+```bash
+pip install '.[web]'
+verifaudit-web
+```
+
+Open <http://127.0.0.1:8003>. Select the audit JSON, optionally select an
+independently saved commitment snapshot, and click **Verify audit**. Reports
+include the individual verification checks, each player's verified roll
+count and the winner (if complete), and can be downloaded as JSON. The
+report also includes per-die and combined frequency tables, observed
+percentages and expected frequencies calculated from the committed face
+array of each die. Repeated labels are grouped: for `["red","red","blue"]`,
+red is expected 2/3 of the time and blue 1/3. JSON labels are compared
+canonically (so `1`, `"1"` and `true` remain distinct). Numeric means are
+reported only when every configured label is an integer; boolean, string
+and mixed/structured dice have no numeric mean. Individual position counts
+are also included in the JSON report. Dice are pooled only when their
+theoretical outcome distributions match.
+
+Statistics use only successfully verified completed outcomes, including
+Parchis opening rolls and tie-breaks, never moves or pending requests.
+Invalid reports have no statistics; valid incomplete histories are explicitly
+labeled. Zero-roll dice have null observed percentages and mean.
+
+The UI and CLI use exactly the same Python verification engine. Crypto runs
+in the VerifAudit process, not in JavaScript: when run locally, all audit
+data remains on your computer. The application does not persist uploaded
+documents, make outbound calls, use analytics, or access other services.
+It binds to loopback by default. If hosted elsewhere, the file is transmitted
+to that instance for processing; only use an instance you trust. A purely
+browser-side verifier would require a separately reviewed portable
+VerifCrypto runtime and is not included in this release.
+
+The optional local HTTP API accepts JSON strings to preserve the original
+document (including duplicate-key detection):
+
+```bash
+jq -Rs '{audit: ., observed: null}' parchis-audit.json |
+  curl -fsS http://127.0.0.1:8003/api/v1/verify \
+    -H 'Content-Type: application/json' --data-binary @-
+```
+
+Malformed input returns a 4xx response; well-formed invalid proofs return a
+report with `verified: false`. There is a 16 MiB limit per file and a 20,000
+event processing limit. The web service is a local tool, not hardened for
+anonymous Internet traffic; add authentication/rate limits before hosting.
+
+## What is verified
+
+- Audit format and committed configuration; for Parchis, player seat order and one D6 session per player.
+- Configuration-derived VerifDices session IDs, committed public keys and
+  receipts, independent player keys, and consistency of commitments.
+- Pinned drand chain signatures, beacon round and randomness digest.
+- Each VRF proof, bound to the committed anchor, draw index and actual face-array bounds;
+  deterministic mapping to the stated die label.
+- Contiguous per-player/session indices, with no gaps, duplicates or reordering
+  in the supplied export.
+- For Parchis, independent replay from the initial game state: opening/tie-breaks,
+  turns, automatic and manual moves, safe squares, barriers, capture and goal
+  bonuses, three-six penalty, final positions and winner.
+- Pending roll metadata and consistency of the optional observed commitments.
+
+The public wire-protocol models and validators follow the VerifDices v1 specification;
+VerifCrypto performs the cryptographic verification.
+
+The isolated rules adapter is the deterministic, Apache-2.0 Parchis rules
+implementation corresponding to the current Parchis audit format (source
+revision `edbd3b42be3429b3dfcb074b203392cb81a1b951`), not the game server.
+Until production, Parchis and its adapter must evolve together when the rules
+change; discard obsolete test audits. No legacy audit formats are supported.
+
+## Trust boundaries
+
+A successful report establishes **consistency of the supplied history**,
+not unconditional fairness. A game or randomness operator could abandon a
+game, hide other sessions, suppress an export or present a consistent prefix.
+The VerifRand administrator can predict future results after the beacon
+because it holds the VRF secret. Claimed timestamps in the JSON are not
+independent timestamps. Player display names are not cryptographically
+authenticated. A saved commitment snapshot only proves that the supplied
+commitments match that snapshot. Players should independently observe the
+commitments before the scheduled beacon and compare the included history
+against the public VerifDices history. Frequencies are not cryptographic
+proofs of fairness.
+
+## Extend VerifAudit
+
+`verifaudit.core` dispatches by the audit's explicit format identifier to an
+application-specific adapter. Each adapter validates the format, commitments,
+beacons and rolls, and may optionally replay application rules. It produces
+a common structured report.
+Add new format adapters without introducing dependencies on private services.
+
+```python
+from verifaudit import verify_document
+from verifaudit.document import load_document
+from pathlib import Path
+
+report = verify_document(load_document(Path("parchis-audit.json")))
+```
+
+## Development
+
+```bash
+pip install '.[dev]'
+ruff check .
+ruff format --check .
+python -m pytest -q
+```
+
+CI runs on Python 3.11–3.13 and builds the Python package. License: Apache-2.0.
