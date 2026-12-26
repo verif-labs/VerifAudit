@@ -1,4 +1,4 @@
-"""Canonical v6 commitments to the exact confirmed game/history prefix."""
+"""Canonical v7 commitments to the exact confirmed game/history prefix."""
 
 import hashlib
 import json
@@ -21,7 +21,14 @@ def binding_hash(game, history):
 
 
 def roll_identity(room, game, counters, history):
+    # Once the preceding face is known, all legal moves and bonuses preserve
+    # the same next turn (except a victory, which needs no further roll).
+    if game["phase"] not in ("roll", "move"):
+        raise ValueError("Normal reservation requires a revealed result")
     color = game["turn"]
+    if game["phase"] == "move" and game["last_roll"]["value"] != 6:
+        colors = game["colors"]
+        color = colors[(colors.index(color) + 1) % len(colors)]
     index = counters[color] + 1
     sequence = sum(counters.values()) + 1
     binding = binding_hash(game, history)
@@ -30,8 +37,8 @@ def roll_identity(room, game, counters, history):
         "index": index,
         "sequence": sequence,
         "binding": binding,
-        "key": f"parchis:v6:{room}:{sequence}",
-        "group": f"parchis:v6:{room}:{sequence}:{binding}",
+        "key": f"parchis:v7:{room}:{sequence}",
+        "group": f"parchis:v7:{room}:{sequence}:{binding}",
     }
 
 
@@ -51,8 +58,8 @@ def opening_identities(room, game, counters, history):
             "index": counters[color] + 1,
             "sequence": first + offset,
             "binding": binding,
-            "key": f"parchis:v6:{room}:{first + offset}",
-            "group": f"parchis:v6:{room}:{first}:{binding}",
+            "key": f"parchis:v7:{room}:{first + offset}",
+            "group": f"parchis:v7:{room}:{first}:{binding}",
             "opening_round": game["opening_round"],
         }
         for offset, color in enumerate(game["candidates"])
@@ -87,7 +94,7 @@ def roll_groups(events):
 
 def configuration(room, identity):
     context = (
-        f"parchis:v6:{room}:{identity['color']}:{identity['index']}:"
+        f"parchis:v7:{room}:{identity['color']}:{identity['index']}:"
         f"{identity['sequence']}:{identity['binding']}"
     )
     return {"context": context, "dice": [[1, 2, 3, 4, 5, 6]], "group": identity["group"]}

@@ -1,4 +1,4 @@
-"""Public verification of per-roll, history-bound Parchis v5 commitments."""
+"""Public verification of per-roll, history-bound Parchis v7 commitments."""
 
 import copy
 import re
@@ -42,7 +42,7 @@ def session_id(config):
 
 
 class ParchisAudit:
-    format = "parchis-audit-v6"
+    format = "parchis-audit-v7"
     scope = "game"
 
     def __init__(self, data, observed=None):
@@ -109,6 +109,23 @@ class ParchisAudit:
                 or (type(requested) is int and requested >= reservation["prepared_at_ms"]),
                 "Invalid claimed roll request time",
             )
+            if completed:
+                draw_requested, draw_completed = (
+                    reservation["draw_requested_at_ms"],
+                    reservation["draw_completed_at_ms"],
+                )
+                require(
+                    type(draw_requested) is int
+                    and type(draw_completed) is int
+                    and reservation["prepared_at_ms"] <= draw_requested <= draw_completed,
+                    "Invalid claimed draw timing",
+                )
+            else:
+                require(
+                    "draw_requested_at_ms" not in reservation
+                    and "draw_completed_at_ms" not in reservation,
+                    "Unrevealed reservation contains draw timing",
+                )
             config = Configuration.model_validate(configuration(self.data["room"], reservation))
             if reservation["commitment"] is None:
                 require(
@@ -122,6 +139,8 @@ class ParchisAudit:
                 "Incorrect pre-beacon dice commitment",
             )
             receipt = before.dice[0].receipt
+            if completed:
+                require(draw_requested >= receipt.scheduled_at_ms, "Draw requested before beacon")
             require(
                 receipt.scheduled_at_ms > last_scheduled,
                 "Each batch must use a strictly newer drand beacon",
@@ -179,7 +198,9 @@ class ParchisAudit:
             if any(p["requested_at_ms"] is not None for p in reservations):
                 require(len(committed) == len(reservations), "Requested batch is not committed")
                 last_requested = max(
-                    p["requested_at_ms"] for p in reservations if p["requested_at_ms"] is not None
+                    max(p["requested_at_ms"], p.get("draw_completed_at_ms", 0))
+                    for p in reservations
+                    if p["requested_at_ms"] is not None
                 )
 
         for pos, event in enumerate(self.data["events"]):
@@ -197,7 +218,18 @@ class ParchisAudit:
                 self.sessions[pos] = validate(reservation, True, event["session"])
                 reservations.append(reservation)
             finish_group(reservations)
-        pending = pending_items(self.data["pending"])
+        unused = self.data["unused"]
+        require(
+            unused is None
+            or (
+                self.data["game"]["phase"] == "finished"
+                and self.data["pending"] is None
+                and isinstance(unused, dict)
+                and unused["requested_at_ms"] is None
+            ),
+            "Only a winning move may leave an unused reservation",
+        )
+        pending = pending_items(self.data["pending"]) + pending_items(unused)
         for reservation in pending:
             validate(reservation, False)
         if pending:
@@ -210,7 +242,11 @@ class ParchisAudit:
             records = observed["observations"]
         else:
             require(observed["format"] == self.format, "Observation belongs to another format")
-            records = [p for p in pending_items(observed["pending"]) if p["commitment"] is not None]
+            records = [
+                p
+                for p in pending_items(observed["pending"]) + pending_items(observed["unused"])
+                if p["commitment"] is not None
+            ]
         require(
             isinstance(records, list) and 1 <= len(records) <= MAX_EVENTS,
             "No independently observed commitments",
@@ -276,6 +312,7 @@ class ParchisAudit:
         history = ZERO_HISTORY
 
         opening = []
+        expected_normal = None
 
         def check_identity(reservation, expected):
             require(
@@ -298,7 +335,12 @@ class ParchisAudit:
                     expected = opening.pop(0)
                 else:
                     require(not opening, "Incomplete opening batch")
-                    expected = roll_identity(self.data["room"], game, counters, history)
+                    require(expected_normal is not None, "Missing pre-movement reservation")
+                    expected = expected_normal
+                    require(
+                        expected["color"] == color and expected["index"] == counters[color] + 1,
+                        "Prefetched die belongs to a different turn",
+                    )
                 check_identity(event["reservation"], expected)
                 require(game["phase"] in ("opening", "roll"), "Roll before final movement decision")
                 rules.apply_roll(game, self.faces[pos])
@@ -327,6 +369,8 @@ class ParchisAudit:
                 game["notes"] == event["notes"], f"Event {pos + 1}: outcome differs from replay"
             )
             history = advance_history(history, event)
+            if event["type"] == "roll" and game["phase"] in ("move", "roll"):
+                expected_normal = roll_identity(self.data["room"], game, counters, history)
         require(
             canonical(game) == canonical(self.data["game"]), "Final game state differs from replay"
         )
@@ -341,11 +385,19 @@ class ParchisAudit:
             )
             for reservation, identity in zip(pending, expected, strict=True):
                 check_identity(reservation, identity)
-        elif game["phase"] == "roll":
-            require(isinstance(pending, dict), "Missing next roll reservation")
-            check_identity(pending, roll_identity(self.data["room"], game, counters, history))
+        elif game["phase"] in ("roll", "move"):
+            require(
+                isinstance(pending, dict) and expected_normal is not None,
+                "Missing next roll reservation",
+            )
+            check_identity(pending, expected_normal)
         else:
-            require(pending is None, "Unexpected next roll reservation")
+            unused = self.data["unused"]
+            require(
+                pending is None and isinstance(unused, dict) and expected_normal is not None,
+                "Missing unused winning reservation",
+            )
+            check_identity(unused, expected_normal)
         self.game = game
 
     def summary(self):
@@ -372,6 +424,8 @@ class ParchisAudit:
                     "prepared_at_ms": reservation["prepared_at_ms"],
                     "observed_at_ms": reservation["observed_at_ms"],
                     "requested_at_ms": reservation["requested_at_ms"],
+                    "draw_requested_at_ms": reservation["draw_requested_at_ms"],
+                    "draw_completed_at_ms": reservation["draw_completed_at_ms"],
                     "independently_matched": reservation["sequence"] in self.observed_sequences,
                     "proof_path": self.examples[pos]["proof_path"],
                 }

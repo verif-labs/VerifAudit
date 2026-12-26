@@ -72,6 +72,7 @@ def generate_audit(max_rolls=12, colors=None, bots=()):
     counters = dict.fromkeys(colors, 0)
     events = []
     history = ZERO_HISTORY
+    next_identity = None
 
     def append(event):
         nonlocal history
@@ -123,8 +124,8 @@ def generate_audit(max_rolls=12, colors=None, bots=()):
     def identities():
         if game["phase"] == "opening":
             return opening_identities(ROOM, game, counters, history)
-        if game["phase"] == "roll":
-            return [roll_identity(ROOM, game, counters, history)]
+        if game["phase"] in ("roll", "move"):
+            return [next_identity]
         return []
 
     number = 1
@@ -134,6 +135,8 @@ def generate_audit(max_rolls=12, colors=None, bots=()):
             break
         for reservation, anchor, key in [prepare(r, number) for r in batch]:
             reservation["requested_at_ms"] = anchor.receipt.scheduled_at_ms
+            reservation["draw_requested_at_ms"] = anchor.receipt.scheduled_at_ms
+            reservation["draw_completed_at_ms"] = anchor.receipt.scheduled_at_ms
             session = copy.deepcopy(reservation["commitment"])
             session["status"] = "ready"
             session["dice"][0]["anchor"] = anchor.model_dump()
@@ -163,6 +166,8 @@ def generate_audit(max_rolls=12, colors=None, bots=()):
                     "notes": game["notes"],
                 }
             )
+        if game["phase"] in ("roll", "move"):
+            next_identity = roll_identity(ROOM, game, counters, history)
         number += 1
         while game["phase"] == "move":
             color = game["turn"]
@@ -198,6 +203,7 @@ def generate_audit(max_rolls=12, colors=None, bots=()):
         "events": events,
         "game": game,
         "pending": pending,
+        "unused": prepare(next_identity, number)[0] if game["phase"] == "finished" else None,
     }
 
 
@@ -538,3 +544,16 @@ def test_parallel_opening_requires_all_candidates_before_first_beacon():
     data = generate_audit(max_rolls=4, colors=list(rules.COLORS))
     data["events"][1]["reservation"]["requested_at_ms"] += 1
     failed(verify_document(data), "commitments")
+
+
+def test_wrong_prefetch_time_is_rejected(document):
+    reservation = next(e["reservation"] for e in document["events"] if e["type"] == "roll")
+    reservation["draw_requested_at_ms"] = (
+        reservation["commitment"]["dice"][0]["receipt"]["scheduled_at_ms"] - 1
+    )
+    failed(verify_document(document), "commitments")
+
+
+def test_unused_reservation_cannot_be_injected_into_unfinished_game(document):
+    document["unused"] = copy.deepcopy(document["pending"])
+    failed(verify_document(document), "commitments")

@@ -3,7 +3,7 @@
 Open-source auditing and verification toolkit for the VerifLabs ecosystem.
 
 **v0.1.0 — prototype, not independently audited.** Supports the current
-`parchis-audit-v6` export from Parchis and `verifdices-audit-v2` for arbitrary
+`parchis-audit-v7` export from Parchis and `verifdices-audit-v2` for arbitrary
 configured dice sessions. It uses the public
 [VerifCrypto](https://github.com/verif-labs/VerifCrypto) PyPI package, not the
 private Parchis, VerifDices or VerifRand servers, their source repositories,
@@ -48,8 +48,8 @@ scheduled time with your own trusted clock before the beacon is available.
 
 ## Verify arbitrary VerifDices sessions
 
-VerifDices exposes a ready session manifest and ordered history through its
-public GET endpoints. Create a self-contained audit envelope by collecting
+VerifDices exposes a public ready session manifest and an authenticated
+ordered history endpoint. Create a self-contained audit envelope by collecting
 the manifest and **every history page from index 1**, for example for a
 session with up to 100 roll requests:
 
@@ -57,7 +57,8 @@ session with up to 100 roll requests:
 URL=http://localhost:8001
 ID=YOUR_SESSION_ID
 curl -fsS "$URL/api/v1/sessions/$ID" > session.json
-curl -fsS "$URL/api/v1/sessions/$ID/history?after=0&limit=100" > rolls.json
+curl -fsS -H "Authorization: Bearer $VERIFDICES_API_KEY" \
+  "$URL/api/v1/sessions/$ID/history?after=0&limit=100" > rolls.json
 jq -n --slurpfile session session.json --slurpfile rolls rolls.json \
   '{format:"verifdices-audit-v2",session:$session[0],rolls:$rolls[0]}' > dice-audit.json
 verifaudit dice-audit.json
@@ -160,10 +161,16 @@ anonymous Internet traffic; add authentication/rate limits before hosting.
 
 ## What is verified
 
-- Audit format and committed configuration; for Parchis v6, player seat order and
+- Audit format and committed configuration; for Parchis v7, player seat order and
   one fresh D6 session per throw. No legacy Parchis formats are accepted.
 - The per-throw reservation binds the room, player, personal and global index,
-  and SHA-256 of the confirmed game state and incremental event-history hash.
+  and SHA-256 of the confirmed post-roll state and incremental event-history
+  hash before the preceding player's movement. The verifier derives the next
+  legal player from the revealed previous result independently, and requires
+  that exact reservation after all moves and bonuses. The claimed draw
+  request/completion times must follow the committed beacon; the player may
+  request the reveal later. Only a victory can leave a final unused
+  reservation, with no result included in game statistics.
   Each consecutive normal throw or simultaneous opening/tie-break batch uses
   strictly later scheduled beacons and each die has a distinct key. The verifier
   reconstructs the first eligible Quicknet/Evmnet beacon from VerifRand
@@ -190,7 +197,7 @@ anonymous Internet traffic; add authentication/rate limits before hosting.
   itself is not a cryptographic proof that a bot rather than a human acted.
 - Pending roll metadata and consistency of the optional observed commitments.
 
-The public wire-protocol models and validators follow the VerifDices v1 specification;
+The public wire-protocol models and validators follow the VerifDices v2 specification;
 VerifCrypto performs the cryptographic verification.
 
 The isolated rules adapter is the deterministic, Apache-2.0 Parchis rules
@@ -206,12 +213,17 @@ not unconditional fairness. A game or randomness operator could abandon a
 game, hide other sessions, suppress an export or present a consistent prefix.
 For the Parchis per-roll protocol, the VerifRand administrator can predict
 the prepared next result after its public beacon because it holds the VRF
-secret; generic VerifDices sessions still allow a sequence of draws from one beacon. Claimed timestamps in the JSON are not
+secret. Parchis also prefetches the next result after the prior face is
+revealed and before the previous move may be decided. A malicious game
+operator could use this advance knowledge. Ordinary players cannot retrieve
+unrevealed results without the service credentials; the honest game logic
+does not use the result to decide moves. Generic VerifDices sessions still
+allow a sequence of draws from one beacon. Claimed timestamps in the JSON are not
 independent timestamps. Player display names are not cryptographically
 authenticated. A saved commitment snapshot only proves that the supplied
 commitments match that snapshot. Players should independently observe the
 commitments before the scheduled beacon and compare the included history
-against the public VerifDices history. Frequencies are not cryptographic
+against the disclosed proofs or, for authorized clients, the VerifDices history. Frequencies are not cryptographic
 proofs of fairness.
 
 ## Extend VerifAudit
