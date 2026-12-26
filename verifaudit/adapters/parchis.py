@@ -13,7 +13,6 @@ from verifaudit.adapters.parchis_binding import (
     pending_items,
     roll_groups,
     roll_identity,
-    valid_target,
 )
 from verifaudit.dice import ALGORITHM as ALGORITHM
 from verifaudit.dice import (
@@ -43,7 +42,7 @@ def session_id(config):
 
 
 class ParchisAudit:
-    format = "parchis-audit-v5"
+    format = "parchis-audit-v6"
     scope = "game"
 
     def __init__(self, data, observed=None):
@@ -104,7 +103,6 @@ class ParchisAudit:
                 and reservation["prepared_at_ms"] >= max(last_scheduled, last_requested),
                 "Claimed preparation precedes previous beacon",
             )
-            require(valid_target(reservation), "Invalid deterministic beacon choice")
             requested = reservation["requested_at_ms"]
             require(
                 (requested is None and not completed)
@@ -131,7 +129,11 @@ class ParchisAudit:
             observed = reservation["observed_at_ms"]
             require(
                 type(observed) is int
-                and reservation["prepared_at_ms"] <= observed < receipt.scheduled_at_ms,
+                and reservation["prepared_at_ms"]
+                <= before.allocation.selection.selected_at_ms
+                <= receipt.committed_at_ms
+                <= observed
+                < receipt.scheduled_at_ms,
                 "Missing or late claimed Parchis receipt observation",
             )
             require(
@@ -151,8 +153,8 @@ class ParchisAudit:
         def finish_group(reservations):
             nonlocal last_scheduled, last_requested
             require(
-                all(p["target"] == reservations[0]["target"] for p in reservations),
-                "Opening batch target differs",
+                all(p["group"] == reservations[0]["group"] for p in reservations),
+                "Opening batch group differs",
             )
             if len(reservations) > 1:
                 require(
@@ -161,6 +163,10 @@ class ParchisAudit:
                 )
             committed = [p for p in reservations if p["commitment"] is not None]
             if committed:
+                require(
+                    len({p["commitment"]["allocation"]["id"] for p in committed}) == 1,
+                    "Opening batch allocation differs",
+                )
                 times = [
                     p["commitment"]["dice"][0]["receipt"]["scheduled_at_ms"] for p in committed
                 ]
@@ -359,7 +365,7 @@ class ParchisAudit:
                     "index": event["index"],
                     "value": event["value"],
                     "binding": reservation["binding"],
-                    "target": reservation["target"],
+                    "allocation": reservation["commitment"]["allocation"],
                     "session_id": session.id,
                     "receipt_id": receipt.id,
                     "public_key": receipt.public_key,

@@ -5,30 +5,31 @@ import copy
 import pytest
 from test_verifier import BEACON
 from verifcrypto import vrf
-from verifcrypto.drand import GENESIS_MS
+from verifcrypto.allocation import Allocation
+from verifcrypto.drand import GENESIS_MS, select_beacon
 from verifcrypto.session import (
     SessionAnchor,
     SessionDrawRequest,
     SessionReceipt,
-    SessionRequest,
     make_session_proof,
     session_commitment,
 )
 
 from verifaudit import verify_document
 from verifaudit.adapters.verifdices import VerifDicesAudit
-from verifaudit.dice import ALGORITHM, Configuration, canonical, configuration_id
+from verifaudit.dice import ALGORITHM, Configuration, allocation_group, canonical, configuration_id
 from verifaudit.statistics import dice_statistics
 
 
 def generate_dice_audit(faces, rolls=8):
     config = Configuration(context="test:generic", dice=faces)
     sid = configuration_id(config)
+    allocation = Allocation.create(allocation_group(config), select_beacon(GENESIS_MS - 1000))
     dice, keys, anchors = [], [], []
     for pos, _ in enumerate(faces):
         key = (pos + 1).to_bytes(32, "big")
         public_key = vrf.public_key_for(key).hex()
-        request = SessionRequest(context=f"verifdices:v1:{sid}:{pos}", round=1)
+        request = allocation.request(f"verifdices:v2:{sid}:{pos}")
         receipt = SessionReceipt(
             id=session_commitment(request, public_key),
             index=pos + 1,
@@ -75,6 +76,7 @@ def generate_dice_audit(faces, rolls=8):
             "algorithm": ALGORITHM,
             "configuration": config.model_dump(),
             "round": 1,
+            "allocation": allocation.model_dump(),
             "status": "ready",
             "dice": dice,
         },

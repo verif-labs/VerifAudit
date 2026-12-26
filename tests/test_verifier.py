@@ -5,12 +5,12 @@ import json
 import pytest
 from py_arkworks_bls12381 import G1Point, G2Point, Scalar
 from verifcrypto import drand, vrf
+from verifcrypto.allocation import Allocation
 from verifcrypto.drand import CHAIN_HASH, GENESIS_MS, Beacon, round_time_ms
 from verifcrypto.session import (
     SessionAnchor,
     SessionDrawRequest,
     SessionReceipt,
-    SessionRequest,
     make_session_proof,
     session_commitment,
 )
@@ -23,7 +23,6 @@ from verifaudit.adapters.parchis_binding import (
     advance_history,
     opening_identities,
     roll_identity,
-    target_for,
 )
 from verifaudit.cli import main
 from verifaudit.document import parse_document
@@ -85,10 +84,10 @@ def generate_audit(max_rolls=12, colors=None, bots=()):
         scheduled = round_time_ms(number)
         key = sequence.to_bytes(32, "big")
         public_key = vrf.public_key_for(key).hex()
-        reservation["target"] = target_for(scheduled - 1100)
+        allocation = Allocation.create(reservation["group"], drand.select_beacon(scheduled - 1100))
         config = configuration(ROOM, reservation)
         sid = session_id(config)
-        request = SessionRequest(context=f"verifdices:v1:{sid}:0", round=number)
+        request = allocation.request(f"verifdices:v2:{sid}:0")
         receipt = SessionReceipt(
             id=session_commitment(request, public_key),
             index=sequence,
@@ -107,6 +106,7 @@ def generate_audit(max_rolls=12, colors=None, bots=()):
                 "algorithm": ALGORITHM,
                 "configuration": config,
                 "round": number,
+                "allocation": allocation.model_dump(),
                 "status": "committed",
                 "dice": [
                     {

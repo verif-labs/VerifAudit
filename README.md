@@ -3,14 +3,14 @@
 Open-source auditing and verification toolkit for the VerifLabs ecosystem.
 
 **v0.1.0 — prototype, not independently audited.** Supports the current
-`parchis-audit-v5` export from Parchis and `verifdices-audit-v1` for arbitrary
+`parchis-audit-v6` export from Parchis and `verifdices-audit-v2` for arbitrary
 configured dice sessions. It uses the public
 [VerifCrypto](https://github.com/verif-labs/VerifCrypto) PyPI package, not the
 private Parchis, VerifDices or VerifRand servers, their source repositories,
 API keys or databases.
 
 Requires Python 3.13 or newer. CI tests Python **3.13, 3.14 and 3.15**.
-Installation uses the published VerifCrypto 0.1.2 package from PyPI.
+Installation uses the published VerifCrypto 0.1.3 package from PyPI.
 
 ## Verify a game offline
 
@@ -59,7 +59,7 @@ ID=YOUR_SESSION_ID
 curl -fsS "$URL/api/v1/sessions/$ID" > session.json
 curl -fsS "$URL/api/v1/sessions/$ID/history?after=0&limit=100" > rolls.json
 jq -n --slurpfile session session.json --slurpfile rolls rolls.json \
-  '{format:"verifdices-audit-v1",session:$session[0],rolls:$rolls[0]}' > dice-audit.json
+  '{format:"verifdices-audit-v2",session:$session[0],rolls:$rolls[0]}' > dice-audit.json
 verifaudit dice-audit.json
 ```
 
@@ -160,15 +160,15 @@ anonymous Internet traffic; add authentication/rate limits before hosting.
 
 ## What is verified
 
-- Audit format and committed configuration; for Parchis v5, player seat order and
+- Audit format and committed configuration; for Parchis v6, player seat order and
   one fresh D6 session per throw. No legacy Parchis formats are accepted.
 - The per-throw reservation binds the room, player, personal and global index,
   and SHA-256 of the confirmed game state and incremental event-history hash.
   Each consecutive normal throw or simultaneous opening/tie-break batch uses
   strictly later scheduled beacons and each die has a distinct key. The verifier
-  reconstructs the first eligible Quicknet/Evmnet beacon from the claimed
-  preparation time and the fixed 500 ms margin. The opening dice share one
-  exact target; all commitments must precede the selected beacon
+  reconstructs the first eligible Quicknet/Evmnet beacon from VerifRand
+  allocation time and recorded margin. Each receipt binds its allocation ID.
+  The opening dice share one exact allocation; all commitments must precede the selected beacon
   and the verifier checks the entire candidate batch, including ties.
   The verifier checks the claimed pre-beacon receipt observation and preparation
   order, and reconstructs the binding from the actual replay.

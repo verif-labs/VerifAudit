@@ -76,6 +76,7 @@ class Evidence:
             "id": identifier,
             "position": position,
             "session_id": session.id,
+            "allocation": session.allocation.model_dump(),
             "receipt_id": anchor.receipt.id,
             "public_key": anchor.receipt.public_key,
             "algorithm": anchor.receipt.algorithm,

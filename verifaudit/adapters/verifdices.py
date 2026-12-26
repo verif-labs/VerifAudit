@@ -14,7 +14,7 @@ from verifaudit.statistics import dice_statistics
 
 
 class VerifDicesAudit:
-    format = "verifdices-audit-v1"
+    format = "verifdices-audit-v2"
     scope = "dice"
 
     def __init__(self, data, observed=None):

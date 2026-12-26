@@ -227,7 +227,7 @@ const evidenceCopy = {
     separateMatch: "Matches the separately supplied commitment",
     separateMissing: "No separately supplied observation for this roll",
     freshRand: "A new independent key and future round are committed after the confirmed decision.",
-    freshBeacons: "Every opening or tie-break batch commits all its independent dice to the same future beacon. Each later throw selects the first eligible future beacon across Quicknet and Evmnet, with a fixed 500 ms margin. The commitment binds the game, player, roll number and exact preceding board and history. The verifier checks these links in the replay.",
+    freshBeacons: "Every opening or tie-break batch commits all its independent dice to the same future beacon. VerifRand selects the first eligible future beacon across Quicknet and Evmnet using its recorded margin. The commitment binds the game, player, roll number and exact preceding board and history. The verifier checks these links in the replay.",
     freshDraws: "Every completed roll has its own verified session and key. Here is the first example for each player. Select any public round above to inspect its signed value; the original JSON contains every proof.",
     chooseRound: "Choose a public round",
     freshProven: "Every die uses a new key bound to the preceding confirmed game history. The opening dice may share a public round, but subsequent throws select the earliest eligible beacon across both networks.",
@@ -276,7 +276,7 @@ const evidenceCopy = {
     separateMatch: "Coincide con el compromiso aportado por separado",
     separateMissing: "Sin observación aportada por separado para esta tirada",
     freshRand: "Tras confirmar la última decisión, compromete una clave independiente y una ronda futura para cada tirada.",
-    freshBeacons: "Todos los dados de una tirada inicial o desempate se comprometen a la misma ronda futura. Cada tirada posterior selecciona la primera ronda futura elegible entre Quicknet y Evmnet, con un margen fijo de 500 ms. El compromiso vincula partida, jugador, número de tirada y el tablero e historial anteriores. El verificador comprueba ese orden al reconstruir la partida.",
+    freshBeacons: "Todos los dados de una tirada inicial o desempate se comprometen a la misma ronda futura. VerifRand selecciona la primera ronda futura elegible entre Quicknet y Evmnet, usando el margen registrado. El compromiso vincula partida, jugador, número de tirada y el tablero e historial anteriores. El verificador comprueba ese orden al reconstruir la partida.",
     freshDraws: "Cada tirada completada tiene su propia sesión y clave verificadas. Aquí tienes el primer ejemplo de cada jugador. Selecciona cualquier ronda pública arriba para ver su valor firmado; el JSON original contiene todas las pruebas.",
     chooseRound: "Selecciona una ronda pública",
     freshProven: "Cada dado usa una clave nueva vinculada al historial confirmado anterior. Los dados iniciales pueden compartir ronda pública; las tiradas posteriores eligen la primera ronda elegible de ambas redes.",
@@ -366,7 +366,7 @@ function renderEvidence(report) {
     for(const r of record.rolls || (record.roll ? [record.roll] : [])) {
       const details=make("details",undefined,"evidence-details");
       details.append(make("summary",t.details),proofValues([[t.binding,r.binding],[t.session,r.session_id],[t.receipt,r.receipt_id],[t.dieKey,r.public_key],[t.path,r.proof_path]]));
-      if(r.target) details.append(proofValues([["Beacon selection (UTC)",new Date(r.target.selected_at_ms).toISOString()],["Margin (ms)",r.target.margin_ms]]));
+      if(r.allocation) details.append(proofValues([["VerifRand allocation",r.allocation.id],["Group",r.allocation.group],["Beacon selection (UTC)",new Date(r.allocation.selection.selected_at_ms).toISOString()],["Margin (ms)",r.allocation.selection.margin_ms]]));
       card.append(details);
     }
     const links = make("div", undefined, "evidence-actions");

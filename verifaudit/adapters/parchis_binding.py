@@ -1,9 +1,7 @@
-"""Canonical v5 commitments to the exact confirmed game/history prefix."""
+"""Canonical v6 commitments to the exact confirmed game/history prefix."""
 
 import hashlib
 import json
-
-from verifcrypto.drand import PARCHIS_MARGIN_MS, BeaconSelection, select_beacon
 
 ZERO_HISTORY = "0" * 64
 
@@ -32,7 +30,8 @@ def roll_identity(room, game, counters, history):
         "index": index,
         "sequence": sequence,
         "binding": binding,
-        "key": f"parchis:v5:{room}:{sequence}",
+        "key": f"parchis:v6:{room}:{sequence}",
+        "group": f"parchis:v6:{room}:{sequence}:{binding}",
     }
 
 
@@ -52,7 +51,8 @@ def opening_identities(room, game, counters, history):
             "index": counters[color] + 1,
             "sequence": first + offset,
             "binding": binding,
-            "key": f"parchis:v5:{room}:{first + offset}",
+            "key": f"parchis:v6:{room}:{first + offset}",
+            "group": f"parchis:v6:{room}:{first}:{binding}",
             "opening_round": game["opening_round"],
         }
         for offset, color in enumerate(game["candidates"])
@@ -87,19 +87,7 @@ def roll_groups(events):
 
 def configuration(room, identity):
     context = (
-        f"parchis:v5:{room}:{identity['color']}:{identity['index']}:"
+        f"parchis:v6:{room}:{identity['color']}:{identity['index']}:"
         f"{identity['sequence']}:{identity['binding']}"
     )
-    return {"context": context, "dice": [[1, 2, 3, 4, 5, 6]], "target": identity["target"]}
-
-
-def target_for(prepared_at_ms):
-    return select_beacon(prepared_at_ms, PARCHIS_MARGIN_MS).model_dump()
-
-
-def valid_target(reservation):
-    try:
-        target = BeaconSelection.model_validate(reservation["target"])
-    except (ValueError, KeyError):
-        return False
-    return target.model_dump() == target_for(reservation["prepared_at_ms"])
+    return {"context": context, "dice": [[1, 2, 3, 4, 5, 6]], "group": identity["group"]}
