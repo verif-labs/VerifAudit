@@ -26,9 +26,9 @@
             <small>Maximum 16 MiB per file</small>
           </div>
           <details>
-            <summary>Initial commitment snapshot (optional)</summary>
-            <p class="muted">Use a snapshot you independently saved before the drand beacon was published. A matching snapshot does not prove when you saved it.</p>
-            <label for="observed">Commitment snapshot (JSON)</label>
+            <summary>Independently observed commitments (optional)</summary>
+            <p class="muted">Use a separate commitments file saved by your browser (Parchis: Compromisos), or a snapshot you independently saved before the relevant drand beacon was published. A matching file does not prove when you saved it.</p>
+            <label for="observed">Observed commitments (JSON)</label>
             <input id="observed" type="file" accept=".json,application/json">
           </details>
           <button type="submit" id="verify">Verify audit</button>
@@ -60,7 +60,9 @@
           <button type="button" id="evidence-es" lang="es" aria-pressed="false">ES</button>
         </div>
       </div>
+      <p class="flow-direction" id="evidence-flow-direction"></p>
       <ol class="evidence-flow" id="evidence-flow" aria-label="Randomness flow"></ol>
+      <p class="flow-return" id="evidence-flow-return" hidden></p>
       <div id="evidence-independent" class="evidence-independent"></div>
       <div class="evidence-subheading"><h3 id="beacons-title"></h3><p id="beacons-intro"></p></div>
       <div id="beacons-grid" class="beacons-grid"></div>
@@ -80,5 +82,6 @@
     <section class="limits"><h2>What this verification means</h2><p>A valid report proves that the provided history matches its cryptographic proofs and, for application audits, the implemented rules. It does not prove that the operator never abandoned or withheld another game, nor that claimed commitment timestamps were independently observed. An administrator with the private VRF key can predict future draws after the beacon.</p></section>
   </main>
   <footer>VerifLabs · VerifCrypto-powered verification <span>Prototype · Not independently audited</span></footer>
+  <!-- IMPORTED_AUDIT -->
 </body>
 </html>

@@ -1,14 +1,16 @@
 import copy
+import hashlib
 import json
 
 import pytest
-from verifcrypto import vrf
+from py_arkworks_bls12381 import G1Point, G2Point, Scalar
+from verifcrypto import drand, vrf
+from verifcrypto.allocation import Allocation
 from verifcrypto.drand import CHAIN_HASH, GENESIS_MS, Beacon, round_time_ms
 from verifcrypto.session import (
     SessionAnchor,
     SessionDrawRequest,
     SessionReceipt,
-    SessionRequest,
     make_session_proof,
     session_commitment,
 )
@@ -16,6 +18,12 @@ from verifcrypto.session import (
 from verifaudit import verify_document
 from verifaudit.adapters import parchis_rules as rules
 from verifaudit.adapters.parchis import ALGORITHM, ParchisAudit, configuration, session_id
+from verifaudit.adapters.parchis_binding import (
+    ZERO_HISTORY,
+    advance_history,
+    normal_queue,
+    opening_identities,
+)
 from verifaudit.cli import main
 from verifaudit.document import parse_document
 
@@ -32,71 +40,135 @@ BEACON = Beacon(
 ROOM = "a" * 32
 
 
-def generate_audit(max_rolls=12, colors=None, bots=(), beacons=None):
+# Use a synthetic network only in this test module for long matches across
+# hundreds of distinct BLS-signed rounds. The generic tests still use BEACON.
+TEST_SCALAR = Scalar.from_be_bytes((17).to_bytes(32, "big"))
+
+
+@pytest.fixture(scope="module", autouse=True)
+def test_network():
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(
+            drand, "PUBLIC_KEY", (G2Point() * TEST_SCALAR).to_compressed_bytes().hex()
+        )
+        drand._public_key_and_generator.cache_clear()
+        drand._verify_signature.cache_clear()
+        yield
+    drand._public_key_and_generator.cache_clear()
+    drand._verify_signature.cache_clear()
+
+
+def beacon_for(number):
+    message = hashlib.sha256(number.to_bytes(8, "big")).digest()
+    signature = (G1Point.hash_to_curve(message, drand.DST) * TEST_SCALAR).to_compressed_bytes()
+    return Beacon(
+        round=number, signature=signature.hex(), randomness=hashlib.sha256(signature).hexdigest()
+    )
+
+
+def generate_audit(max_rolls=12, colors=None, bots=()):
     colors = colors or ["yellow", "red"]
-    commitments, sessions, keys, anchors = {}, {}, {}, {}
-    for i, color in enumerate(colors, start=1):
-        key = i.to_bytes(32, "big")
+    game = rules.new_game(colors)
+    counters = dict.fromkeys(colors, 0)
+    events = []
+    history = ZERO_HISTORY
+    queue = []
+
+    def append(event):
+        nonlocal history
+        events.append(event)
+        history = advance_history(history, event)
+
+    def prepare(reservation, number):
+        sequence = reservation["sequence"]
+        beacon = beacon_for(number)
+        scheduled = round_time_ms(number)
+        key = sequence.to_bytes(32, "big")
         public_key = vrf.public_key_for(key).hex()
-        config = configuration(ROOM, color)
+        allocation = Allocation.create(reservation["group"], drand.select_beacon(scheduled - 1100))
+        config = configuration(ROOM, reservation)
         sid = session_id(config)
-        beacon = beacons[color] if beacons else BEACON
-        scheduled = round_time_ms(beacon.round)
-        request = SessionRequest(context=f"verifdices:v1:{sid}:0", round=beacon.round)
+        request = allocation.request(f"verifdices:v2:{sid}:0")
         receipt = SessionReceipt(
             id=session_commitment(request, public_key),
-            index=i,
+            index=sequence,
             request=request,
             public_key=public_key,
             committed_at_ms=scheduled - 1000,
             scheduled_at_ms=scheduled,
         )
         anchor = SessionAnchor(receipt=receipt, beacon=beacon)
-        keys[color] = key
-        anchors[color] = anchor
-        commitments[color] = {
-            "id": sid,
-            "algorithm": ALGORITHM,
-            "configuration": config,
-            "round": beacon.round,
-            "status": "committed",
-            "dice": [
-                {
-                    "position": 0,
-                    "receipt": receipt.model_dump(),
-                    "anchor": None,
-                    "observed_at_ms": scheduled - 500,
-                }
-            ],
-        }
-        sessions[color] = copy.deepcopy(commitments[color])
-        sessions[color]["status"] = "ready"
-        sessions[color]["dice"][0]["anchor"] = anchor.model_dump()
+        reservation.update(
+            prepared_at_ms=scheduled - 1100,
+            observed_at_ms=scheduled - 500,
+            requested_at_ms=None,
+            commitment={
+                "id": sid,
+                "algorithm": ALGORITHM,
+                "configuration": config,
+                "round": number,
+                "allocation": allocation.model_dump(),
+                "status": "committed",
+                "dice": [
+                    {
+                        "position": 0,
+                        "receipt": receipt.model_dump(),
+                        "anchor": None,
+                        "observed_at_ms": scheduled - 500,
+                    }
+                ],
+            },
+        )
+        return reservation, anchor, key
 
-    game = rules.new_game(colors)
-    counters = dict.fromkeys(colors, 0)
-    events = []
+    number = 1
+
+    def fill():
+        nonlocal queue
+        if game["phase"] == "opening":
+            queue = [prepare(r, number) for r in opening_identities(ROOM, game, counters, history)]
+        else:
+            retained = {r["sequence"]: (r, anchor, key) for r, anchor, key in queue}
+            identities = normal_queue(ROOM, game, counters, history, [r for r, _, _ in queue])
+            queue = [
+                retained[r["sequence"]] if r["sequence"] in retained else prepare(r, number)
+                for r in identities
+            ]
+
+    fill()
     while game["phase"] != "finished" and sum(counters.values()) < max_rolls:
-        color = game["turn"]
-        if game["phase"] in ("opening", "roll"):
+        opening = game["phase"] == "opening"
+        batch = queue if opening else queue[:1]
+        if sum(counters.values()) + len(batch) > max_rolls:
+            break
+        queue = [] if opening else queue[1:]
+        for reservation, anchor, key in batch:
+            reservation["requested_at_ms"] = round_time_ms(number)
+            reservation["draw_requested_at_ms"] = anchor.receipt.scheduled_at_ms
+            reservation["draw_completed_at_ms"] = anchor.receipt.scheduled_at_ms
+            session = copy.deepcopy(reservation["commitment"])
+            session["status"] = "ready"
+            session["dice"][0]["anchor"] = anchor.model_dump()
             purpose = game["phase"]
+            color = reservation["color"]
             counters[color] += 1
             index = counters[color]
-            proof = make_session_proof(
-                anchors[color], SessionDrawRequest(index=index, min=0, max=5), keys[color]
-            )
+            proof = make_session_proof(anchor, SessionDrawRequest(index=1, min=0, max=5), key)
             face = proof.result + 1
             rules.apply_roll(game, face)
-            events.append(
+            append(
                 {
                     "type": "roll",
                     "color": color,
                     "index": index,
                     "value": face,
                     "purpose": purpose,
+                    "roll_sequence": sum(counters.values()),
+                    "reservation": reservation,
+                    "session": session,
                     "proof": {
-                        "session_id": sessions[color]["id"],
-                        "roll": index,
+                        "session_id": session["id"],
+                        "roll": 1,
                         "status": "complete",
                         "result": [face],
                         "proofs": [{"position": 0, "proof": proof.model_dump()}],
@@ -104,8 +176,8 @@ def generate_audit(max_rolls=12, colors=None, bots=(), beacons=None):
                     "notes": game["notes"],
                 }
             )
-        # Resolve all forced movements exactly like the server. For genuine
-        # choices, use a deterministic fixture policy (not a cryptographic draw).
+        number += 1
+        fill()
         while game["phase"] == "move":
             color = game["turn"]
             bot = color in bots
@@ -117,8 +189,9 @@ def generate_audit(max_rolls=12, colors=None, bots=(), beacons=None):
                 if forced is not None
                 else max(rules.legal_moves(game), key=lambda m: m["to"])["piece"]
             )
+            before = copy.deepcopy(game["positions"])
             rules.apply_move(game, piece)
-            events.append(
+            append(
                 {
                     "type": "move",
                     "color": color,
@@ -126,17 +199,34 @@ def generate_audit(max_rolls=12, colors=None, bots=(), beacons=None):
                     "automatic": not bot and forced is not None,
                     **({"bot": True} if bot else {}),
                     "notes": game["notes"],
+                    "motion": {"before": before, "after": copy.deepcopy(game["positions"])},
                 }
             )
+    pending = [r for r, _, _ in queue]
     return {
         "format": ParchisAudit.format,
         "room": ROOM,
         "players": [{"color": color, "name": f"Player {i + 1}"} for i, color in enumerate(colors)],
-        "commitments": commitments,
-        "sessions": sessions,
         "events": events,
         "game": game,
-        "pending": None,
+        "pending": pending if game["phase"] != "finished" else None,
+        "unused": pending if game["phase"] == "finished" else None,
+    }
+
+
+def observation_for(document):
+    records = [event["reservation"] for event in document["events"] if event["type"] == "roll"]
+    return {
+        "format": "parchis-observations-v1",
+        "room": document["room"],
+        "observations": [
+            {
+                "sequence": r["sequence"],
+                "commitment": copy.deepcopy(r["commitment"]),
+                "observed_at_ms": r["observed_at_ms"],
+            }
+            for r in records
+        ],
     }
 
 
@@ -159,7 +249,7 @@ def failed(report, stage):
 
 
 def test_valid_incomplete_and_saved_observation(document):
-    observation = {key: copy.deepcopy(document[key]) for key in ("format", "room", "commitments")}
+    observation = observation_for(document)
     report = verify_document(document, observation)
     assert report["verified"] and report["observation_matched"]
     assert not report["complete"]
@@ -195,7 +285,7 @@ def test_statistics_from_verified_faces(document):
         assert row["percent"] == pytest.approx(100 * row["count"] / len(rolls))
 
 
-@pytest.mark.parametrize("max_rolls", [0, 1])
+@pytest.mark.parametrize("max_rolls", [0, 4])
 def test_statistics_zero_rolls(max_rolls):
     report = verify_document(generate_audit(max_rolls=max_rolls, colors=list(rules.COLORS)))
     assert report["verified"] and not report["complete"]
@@ -211,7 +301,7 @@ def test_statistics_zero_rolls(max_rolls):
 
 
 def test_wrong_observation(document):
-    observation = {key: copy.deepcopy(document[key]) for key in ("format", "room", "commitments")}
+    observation = observation_for(document)
     observation["room"] = "b" * 32
     failed(verify_document(document, observation), "observation")
 
@@ -224,14 +314,14 @@ def test_legacy_and_unknown_formats(document):
 
 
 def test_manifest_substitution(document):
-    document["sessions"]["yellow"]["dice"][0]["receipt"]["public_key"] = document["sessions"][
-        "red"
+    document["events"][0]["session"]["dice"][0]["receipt"]["public_key"] = document["events"][1][
+        "session"
     ]["dice"][0]["receipt"]["public_key"]
     failed(verify_document(document), "commitments")
 
 
 def test_beacon_signature(document):
-    anchor = document["sessions"]["yellow"]["dice"][0]["anchor"]
+    anchor = document["events"][0]["session"]["dice"][0]["anchor"]
     # Preserve the signature hash relation while supplying an invalid point.
     import hashlib
 
@@ -242,7 +332,7 @@ def test_beacon_signature(document):
 
 
 def test_claimed_commitment_time(document):
-    receipt = document["commitments"]["yellow"]["dice"][0]["receipt"]
+    receipt = document["events"][0]["reservation"]["commitment"]["dice"][0]["receipt"]
     receipt["committed_at_ms"] = receipt["scheduled_at_ms"]
     failed(verify_document(document), "commitments")
 
@@ -260,12 +350,12 @@ def test_vrf_tampered(document):
 
 def test_index_gap(document):
     document["events"][0]["index"] += 1
-    failed(verify_document(document), "rolls")
+    failed(verify_document(document), "commitments")
 
 
 def test_roll_omitted(document):
     document["events"].pop(0)
-    failed(verify_document(document), "rolls")
+    failed(verify_document(document), "commitments")
 
 
 def test_bad_move(document):
@@ -315,14 +405,11 @@ def test_final_state_tampered(document):
 
 
 def test_pending_action(document):
-    game = document["game"]
-    color = game["turn"]
-    index = (
-        sum(event["type"] == "roll" and event["color"] == color for event in document["events"]) + 1
+    document["pending"][0]["requested_at_ms"] = max(
+        p["observed_at_ms"] for p in document["pending"]
     )
-    document["pending"] = {"color": color, "index": index, "key": f"parchis:{ROOM}:{color}:{index}"}
     assert verify_document(document)["pending"] is True
-    document["pending"]["key"] = "different"
+    document["pending"][0]["key"] = "different"
     failed(verify_document(document), "game")
 
 
@@ -396,15 +483,16 @@ def test_public_evidence_from_verified_parchis(document):
     evidence = report["evidence"]
     assert report["verified"]
     assert evidence["chain"]["hash"] == CHAIN_HASH
-    assert len(evidence["beacons"]) == 1
+    assert sum(b["verified_outcomes"] for b in evidence["beacons"]) == 12
     beacon = evidence["beacons"][0]
     assert beacon["round"] == 1 and beacon["scheduled_at_ms"] == GENESIS_MS
-    assert beacon["randomness"] == BEACON.randomness
-    assert beacon["signature"] == BEACON.signature
+    assert beacon["randomness"] == beacon_for(1).randomness
+    assert beacon["signature"] == beacon_for(1).signature
     assert beacon["url"] == f"https://api.drand.sh/{CHAIN_HASH}/public/1"
     assert beacon["mirror_url"] == f"https://drand.cloudflare.com/{CHAIN_HASH}/public/1"
-    assert beacon["verified_outcomes"] == report["roll_count"]
+    assert beacon["verified_outcomes"] == 2
     assert beacon["dice"] == ["yellow", "red"]
+    assert [r["color"] for r in beacon["rolls"]] == ["yellow", "red"]
     for die in evidence["dice"]:
         index, event = next(
             (index, event)
@@ -421,21 +509,198 @@ def test_public_evidence_from_verified_parchis(document):
         assert example["proof_path"] == f"/events/{index}/proof/proofs/0/proof"
 
 
-def test_public_evidence_for_distinct_rounds():
-    # Another historical public Quicknet beacon.
-    later = Beacon(
-        round=35105605,
-        randomness="ad6e04a8a9092f851c72b029c734337252039494df23eb864fe0f44532a4c027",
-        signature=(
-            "93b9d13b0fc1cac01e4593563cc7c565fe187872ee0db3abb1d070c4397168504"
-            "c367801a1eb58888c48feaa6ebe7c6c"
-        ),
-    )
-    document = generate_audit(beacons={"yellow": BEACON, "red": later})
+def test_public_evidence_for_distinct_rounds(document):
     report = verify_document(document)
     assert report["verified"]
     records = report["evidence"]["beacons"]
-    assert [record["round"] for record in records] == [1, later.round]
-    for record, color in zip(records, ("yellow", "red"), strict=True):
-        assert record["dice"] == [color]
-        assert record["verified_outcomes"] == report["rolls"][color]
+    assert [record["round"] for record in records] == list(range(1, len(records) + 1))
+    assert sum(record["verified_outcomes"] for record in records) == 12
+    assert records[0]["verified_outcomes"] == 2
+    assert all(record["verified_outcomes"] == len(record["rolls"]) for record in records)
+
+
+def test_wrong_history_binding(document):
+    # A formerly legal move changed in the final export must not allow the
+    # already committed next roll to be reassigned to the altered history.
+    document["events"][0]["reservation"]["binding"] = "f" * 64
+    failed(verify_document(document), "commitments")
+
+
+def test_wrong_observed_receipt(document):
+    observation = observation_for(document)
+    observation["observations"][0]["commitment"] = observation["observations"][1]["commitment"]
+    failed(verify_document(document, observation), "observation")
+
+
+def test_parallel_opening_all_four_and_observation():
+    data = generate_audit(max_rolls=4, colors=list(rules.COLORS))
+    report = verify_document(data, observation_for(data))
+    assert report["verified"] and report["observation_matched"]
+    assert report["roll_count"] == 4
+    first = report["evidence"]["beacons"][0]
+    assert [r["color"] for r in first["rolls"]] == list(rules.COLORS)
+    assert len({r["public_key"] for r in first["rolls"]}) == 4
+    assert len({r["binding"] for r in first["rolls"]}) == 1
+    # A partial opening must not verify as a valid game prefix.
+    data["events"].pop()
+    assert not verify_document(data)["verified"]
+
+
+def test_parallel_opening_requires_all_candidates_before_first_beacon():
+    data = generate_audit(max_rolls=4, colors=list(rules.COLORS))
+    data["events"][1]["reservation"]["observed_at_ms"] = GENESIS_MS
+    failed(verify_document(data), "commitments")
+    data = generate_audit(max_rolls=4, colors=list(rules.COLORS))
+    data["events"][1]["reservation"]["requested_at_ms"] += 1
+    failed(verify_document(data), "commitments")
+
+
+def test_wrong_prefetch_time_is_rejected(document):
+    reservation = next(e["reservation"] for e in document["events"] if e["type"] == "roll")
+    reservation["draw_requested_at_ms"] = (
+        reservation["commitment"]["dice"][0]["receipt"]["scheduled_at_ms"] - 1
+    )
+    failed(verify_document(document), "commitments")
+
+
+def test_unused_reservation_cannot_be_injected_into_unfinished_game(document):
+    document["unused"] = copy.deepcopy(document["pending"])
+    failed(verify_document(document), "commitments")
+
+
+def test_browser_import_preserves_exact_files_and_independent_verification(document):
+    import base64
+    from html.parser import HTMLParser
+
+    from fastapi.testclient import TestClient
+
+    from verifaudit.server import app
+
+    class Files(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.files, self.active = {}, None
+
+        def handle_starttag(self, tag, attrs):
+            name = dict(attrs).get("id", "")
+            if tag == "textarea" and name.startswith("imported-"):
+                self.active = name
+                self.files[name] = ""
+
+        def handle_endtag(self, tag):
+            if tag == "textarea":
+                self.active = None
+
+        def handle_data(self, data):
+            if self.active:
+                self.files[self.active] += data
+
+    # A hostile display name is still data, never markup or executable code.
+    document["players"][0]["name"] = "</textarea><script>x"
+    audit_json = json.dumps(document, indent=2)
+    observed_json = json.dumps(observation_for(document))
+    with TestClient(app) as client:
+        page = client.post(
+            "/import",
+            data={"audit": audit_json, "observed": observed_json},
+            headers={
+                "sec-fetch-mode": "navigate",
+                "sec-fetch-dest": "document",
+                "sec-fetch-site": "cross-site",
+            },
+        )
+        assert page.status_code == 200
+        assert page.headers["cache-control"] == "no-store"
+        assert "</textarea><script>x" not in page.text
+        files = Files()
+        files.feed(page.text)
+        files.files = {
+            key: base64.b64decode(value).decode("utf-8") for key, value in files.files.items()
+        }
+        assert files.files == {"imported-audit": audit_json, "imported-observed": observed_json}
+        report = client.post(
+            "/api/v1/verify",
+            json={
+                "audit": files.files["imported-audit"],
+                "observed": files.files["imported-observed"],
+            },
+        )
+        assert report.status_code == 200
+        assert report.json()["verified"] and report.json()["observation_matched"]
+        # Direct JSON API still rejects cross-site requests.
+        assert (
+            client.post(
+                "/api/v1/verify",
+                json={"audit": audit_json},
+                headers={"sec-fetch-site": "cross-site"},
+            ).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                "/import", data={"audit": "{}"}, headers={"sec-fetch-mode": "cors"}
+            ).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                "/import", data={"audit": "{}"}, headers={"sec-fetch-dest": "iframe"}
+            ).status_code
+            == 403
+        )
+        assert client.post("/import", json={"audit": "{}"}).status_code == 415
+        assert client.post("/import", data={"observed": "{}"}).status_code == 400
+        assert (
+            client.post("/import", data={"audit": "{}", "url": "https://example.com"}).status_code
+            == 400
+        )
+        assert (
+            client.post(
+                "/import",
+                content="audit=%7B%7D&audit=%7B%7D",
+                headers={"content-type": "application/x-www-form-urlencoded"},
+            ).status_code
+            == 400
+        )
+
+
+def test_import_bounds_and_duplicate_json_keys(monkeypatch):
+    import base64
+
+    from fastapi.testclient import TestClient
+
+    from verifaudit import server
+
+    with TestClient(server.app) as client:
+        page = client.post("/import", data={"audit": '{"x":1,"x":2}'})
+        assert page.status_code == 200 and base64.b64encode(b'{"x":1,"x":2}').decode() in page.text
+        response = client.post("/api/v1/verify", json={"audit": '{"x":1,"x":2}'})
+        assert response.status_code == 400
+        monkeypatch.setattr(server, "MAX_DOCUMENT_BYTES", 8)
+        assert client.post("/import", data={"audit": " " * 9}).status_code == 413
+        monkeypatch.setattr(server, "MAX_IMPORT_BYTES", 12)
+        assert client.post("/import", data={"audit": " " * 20}).status_code == 413
+
+
+def test_prefetched_personal_dice_can_be_consumed_out_of_reservation_order():
+    data = generate_audit(max_rolls=80, colors=list(rules.COLORS), bots=rules.COLORS)
+    rolls = [e for e in data["events"] if e["type"] == "roll"]
+    assert any(e["roll_sequence"] != e["reservation"]["sequence"] for e in rolls)
+    assert verify_document(data, observation_for(data))["verified"]
+    # The player's reserve was bound to one exact earlier prefix. Changing
+    # that claimed prefix without changing the commit must fail replay.
+    changed = copy.deepcopy(data)
+    reservation = next(
+        e["reservation"]
+        for e in changed["events"]
+        if e["type"] == "roll"
+        and e["purpose"] == "roll"
+        and e["reservation"]["after_sequence"] >= 4
+    )
+    reservation["after_sequence"] -= 1
+    assert not verify_document(changed)["verified"]
+
+
+def test_second_personal_commitment_cannot_be_removed(document):
+    document["pending"].pop()
+    assert not verify_document(document)["verified"]

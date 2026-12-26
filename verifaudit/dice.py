@@ -1,10 +1,11 @@
-"""VerifDices v1 public wire protocol: models and independent proof validation."""
+"""VerifDices v2 public wire protocol: models and independent proof validation."""
 
 import hashlib
 import json
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
+from verifcrypto.allocation import GROUP_PATTERN, Allocation, AutomaticSessionRequest
 from verifcrypto.drand import MAX_SAFE_INTEGER
 from verifcrypto.session import (
     SessionAnchor,
@@ -17,7 +18,7 @@ from verifcrypto.session import (
     verify_session_receipt,
 )
 
-ALGORITHM = "verifdices-faces-v1"
+ALGORITHM = "verifdices-faces-v2"
 MAX_DICE = 16
 MAX_FACES = 256
 MAX_CONFIG_BYTES = 65536
@@ -57,6 +58,7 @@ class StrictModel(BaseModel):
 class Configuration(StrictModel):
     context: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,159}$")
     dice: list[Faces] = Field(min_length=1, max_length=MAX_DICE)
+    group: str | None = Field(default=None, pattern=GROUP_PATTERN)
 
     @model_validator(mode="after")
     def check_faces(self):
@@ -70,12 +72,12 @@ class Configuration(StrictModel):
 
 def configuration_id(configuration: Configuration) -> str:
     return hashlib.sha256(
-        canonical({"algorithm": ALGORITHM, **configuration.model_dump()})
+        canonical({"algorithm": ALGORITHM, **configuration.model_dump(exclude_none=True)})
     ).hexdigest()
 
 
 def upstream_context(session_id: str, position: int) -> str:
-    return f"verifdices:v1:{session_id}:{position}"
+    return f"verifdices:v2:{session_id}:{position}"
 
 
 class DieState(StrictModel):
@@ -87,9 +89,10 @@ class DieState(StrictModel):
 
 class DiceSession(StrictModel):
     id: Digest
-    algorithm: Literal["verifdices-faces-v1"]
+    algorithm: Literal["verifdices-faces-v2"]
     configuration: Configuration
-    round: int = Field(ge=1, le=MAX_SAFE_INTEGER)
+    round: int | None = Field(ge=1, le=MAX_SAFE_INTEGER)
+    allocation: Allocation | None = None
     status: Literal["committing", "committed", "ready"]
     dice: list[DieState]
 
@@ -107,8 +110,24 @@ class Roll(StrictModel):
     proofs: list[DieProof]
 
 
+def allocation_group(configuration: Configuration) -> str:
+    return configuration.group or f"verifdices:{configuration_id(configuration)}"
+
+
+def automatic_request(session: DiceSession, position: int) -> AutomaticSessionRequest:
+    return AutomaticSessionRequest(
+        group=allocation_group(session.configuration),
+        context=upstream_context(session.id, position),
+    )
+
+
 def expected_request(session: DiceSession, position: int) -> SessionRequest:
-    return SessionRequest(context=upstream_context(session.id, position), round=session.round)
+    allocation = session.allocation
+    if allocation is None or allocation.group != allocation_group(session.configuration):
+        raise ValueError("Missing or incorrect allocation group")
+    if allocation.selection.round != session.round:
+        raise ValueError("Manifest round differs from allocated round")
+    return allocation.request(upstream_context(session.id, position))
 
 
 def expected_draw(session: DiceSession, position: int, index: int) -> SessionDrawRequest:
@@ -128,6 +147,8 @@ def verify_commitments(session: DiceSession, *, ready: bool = True):
         verify_session_receipt(die.receipt)
         if die.receipt.request != expected_request(session, die.position):
             raise ValueError("Die receipt does not match configuration and round")
+        if die.receipt.committed_at_ms < session.allocation.selection.selected_at_ms:
+            raise ValueError("Receipt predates deterministic beacon selection")
         if die.receipt.id in receipts or die.receipt.public_key in keys:
             raise ValueError("Dice must have independent VerifRand sessions and keys")
         receipts.add(die.receipt.id)
@@ -147,6 +168,7 @@ def match_manifest(before: DiceSession, after: DiceSession):
     if (
         before.id != after.id
         or before.round != after.round
+        or before.allocation != after.allocation
         or canonical(before.configuration.model_dump())
         != canonical(after.configuration.model_dump())
     ):

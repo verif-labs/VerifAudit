@@ -3,14 +3,14 @@
 Open-source auditing and verification toolkit for the VerifLabs ecosystem.
 
 **v0.1.0 — prototype, not independently audited.** Supports the current
-`parchis-audit-v2` export from Parchis and `verifdices-audit-v1` for arbitrary
+`parchis-audit-v8` export from Parchis and `verifdices-audit-v2` for arbitrary
 configured dice sessions. It uses the public
 [VerifCrypto](https://github.com/verif-labs/VerifCrypto) PyPI package, not the
 private Parchis, VerifDices or VerifRand servers, their source repositories,
 API keys or databases.
 
 Requires Python 3.13 or newer. CI tests Python **3.13, 3.14 and 3.15**.
-Installation uses the published VerifCrypto 0.1.1 package from PyPI.
+Installation uses the published VerifCrypto 0.1.3 package from PyPI.
 
 ## Verify a game offline
 
@@ -34,8 +34,10 @@ complete match:
 verifaudit --require-complete parchis-audit.json
 ```
 
-For a commitment snapshot saved independently before drand published the
-relevant beacon, compare the commitments with the final export:
+For Parchis, download **Compromisos** from the game browser (a separate
+collection of receipts that browser saw before publication), or retain an
+audit snapshot with its active pending commitment. Compare the observed
+commitments with the final export:
 
 ```bash
 verifaudit --observed before.json parchis-audit.json
@@ -46,8 +48,8 @@ scheduled time with your own trusted clock before the beacon is available.
 
 ## Verify arbitrary VerifDices sessions
 
-VerifDices exposes a ready session manifest and ordered history through its
-public GET endpoints. Create a self-contained audit envelope by collecting
+VerifDices exposes a public ready session manifest and an authenticated
+ordered history endpoint. Create a self-contained audit envelope by collecting
 the manifest and **every history page from index 1**, for example for a
 session with up to 100 roll requests:
 
@@ -55,9 +57,10 @@ session with up to 100 roll requests:
 URL=http://localhost:8001
 ID=YOUR_SESSION_ID
 curl -fsS "$URL/api/v1/sessions/$ID" > session.json
-curl -fsS "$URL/api/v1/sessions/$ID/history?after=0&limit=100" > rolls.json
+curl -fsS -H "Authorization: Bearer $VERIFDICES_API_KEY" \
+  "$URL/api/v1/sessions/$ID/history?after=0&limit=100" > rolls.json
 jq -n --slurpfile session session.json --slurpfile rolls rolls.json \
-  '{format:"verifdices-audit-v1",session:$session[0],rolls:$rolls[0]}' > dice-audit.json
+  '{format:"verifdices-audit-v2",session:$session[0],rolls:$rolls[0]}' > dice-audit.json
 verifaudit dice-audit.json
 ```
 
@@ -105,14 +108,21 @@ theoretical outcome distributions match.
 
 Successful reports also include an `evidence` object, shared by the CLI and
 web API. The web report shows a plain-language explanation (English or Spanish,
-automatically selected from the browser language), a diagram from drand through
-VerifRand and VerifDices to the application, and the actual public Quicknet
-rounds used by the audited dice. Each round includes the verified randomness
+automatically selected from the browser language), a diagram of the service
+chain, and the actual public Quicknet or Evmnet rounds used by the audited dice.
+For Parchis, the diagram follows requests from Parchis to VerifDices, VerifRand
+and drand, with a separate explanation of the result returning in the opposite
+direction. Direct dice audits show the randomness source flowing toward
+VerifDices. Each Parchis throw has its own committed key; independent dice may
+select the same beacon. The UI has a round selector to avoid rendering hundreds
+of individual cards. Each round includes the verified randomness
 and BLS signature, its scheduled publication time, the dice and completed
 outcomes linked to it, and two independent public HTTP endpoints for comparison.
 Network identity and public key are taken from the pinned VerifCrypto constants.
-Each die includes its commitment, public key, and one example of a verified
-completed roll, including the VRF proof, selected face index and JSON Pointer
+Rounds are identified by chain and round together; the links point to that chain.
+In Parchis the per-player evidence groups all fresh sessions and displays the
+first example; for generic dice it identifies the single committed session.
+Each example includes its commitment, public key and verified completed roll, including the VRF proof, selected face index and JSON Pointer
 to the exact proof in the original file. All completed rolls are verified;
 the example is illustrative, not sampling-based verification.
 
@@ -153,9 +163,49 @@ report with `verified: false`. There is a 16 MiB limit per file and a 20,000
 event processing limit. The web service is a local tool, not hardened for
 anonymous Internet traffic; add authentication/rate limits before hosting.
 
+
+### Import directly from a finished Parchis game
+
+Parchis can open the web verifier with the audit already selected and begin
+verification automatically. Configure `PARCHIS_VERIFAUDIT_URL` on Parchis
+to this verifier's browser-visible origin (default `http://localhost:8003`).
+The application opens a top-level browser tab and posts the documents to
+`POST /import` as `application/x-www-form-urlencoded` fields `audit` and
+optional `observed` containing the original JSON. The verifier loads the
+documents into the ordinary upload inputs and uses the same strict
+verification endpoint as a manual upload. The 16 MiB per-document limit
+still applies. It never requests an arbitrary source URL, stores the
+documents server-side, includes documents in query strings, or permits
+cross-origin access to the regular JSON verification API. The browser
+explicitly sends both documents to the configured verifier. Use HTTPS
+and rate/body-size limits on public verifier deployments.
+
+
 ## What is verified
 
-- Audit format and committed configuration; for Parchis, player seat order and one D6 session per player.
+- Audit format and committed configuration; for Parchis v8, player seat order and
+  one fresh D6 session per throw. No legacy Parchis formats are accepted.
+- Each reservation binds the room, player, personal index, reservation
+  sequence and the hash of the confirmed post-roll game/history at creation.
+  The verifier reconstructs the two-player lookahead independently: the next
+  two distinct players' dice are prepared concurrently; a six repeat reserves
+  a fresh die for the repeating player without changing the following player's
+  commitment. It verifies the exact personal reservation consumed on each
+  legal turn, with a separate contiguous reveal sequence. The claimed draw
+  request/completion times follow the committed beacon. Only victory can
+  leave two unused reservations, with no results in statistics.
+  Separate normal reservations have distinct groups and keys, but can
+  independently select the same public beacon or be revealed out of beacon
+  order. The verifier
+  reconstructs the first eligible Quicknet/Evmnet beacon from VerifRand
+  allocation time and recorded margin. Each receipt binds its allocation ID.
+  The opening dice share one exact allocation; all commitments must precede the selected beacon
+  and the verifier checks the entire candidate batch, including ties.
+  The verifier checks the claimed pre-beacon receipt observation and preparation
+  order, and reconstructs the binding from the actual replay.
+- Separately captured Parchis observations (a full or partial collection) are
+  matched to the exact committed receipts. The report states how many match,
+  not that the whole history was observed independently.
 - Configuration-derived VerifDices session IDs, committed public keys and
   receipts, independent player keys, and consistency of commitments.
 - Pinned drand chain signatures, beacon round and randomness digest.
@@ -171,7 +221,7 @@ anonymous Internet traffic; add authentication/rate limits before hosting.
   itself is not a cryptographic proof that a bot rather than a human acted.
 - Pending roll metadata and consistency of the optional observed commitments.
 
-The public wire-protocol models and validators follow the VerifDices v1 specification;
+The public wire-protocol models and validators follow the VerifDices v2 specification;
 VerifCrypto performs the cryptographic verification.
 
 The isolated rules adapter is the deterministic, Apache-2.0 Parchis rules
@@ -185,13 +235,19 @@ change; discard obsolete test audits. No legacy audit formats are supported.
 A successful report establishes **consistency of the supplied history**,
 not unconditional fairness. A game or randomness operator could abandon a
 game, hide other sessions, suppress an export or present a consistent prefix.
-The VerifRand administrator can predict future results after the beacon
-because it holds the VRF secret. Claimed timestamps in the JSON are not
+For the Parchis per-roll protocol, the VerifRand administrator can predict
+prepared results after their public beacons because it holds the VRF
+secrets. Parchis prefetches two personal dice ahead: its operator may know
+both results before the corresponding plays. A malicious game operator could
+use this advance knowledge. Ordinary players cannot retrieve
+unrevealed results without the service credentials; the honest game logic
+does not use the result to decide moves. Generic VerifDices sessions still
+allow a sequence of draws from one beacon. Claimed timestamps in the JSON are not
 independent timestamps. Player display names are not cryptographically
 authenticated. A saved commitment snapshot only proves that the supplied
 commitments match that snapshot. Players should independently observe the
 commitments before the scheduled beacon and compare the included history
-against the public VerifDices history. Frequencies are not cryptographic
+against the disclosed proofs or, for authorized clients, the VerifDices history. Frequencies are not cryptographic
 proofs of fairness.
 
 ## Extend VerifAudit
