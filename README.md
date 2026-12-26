@@ -108,10 +108,14 @@ theoretical outcome distributions match.
 
 Successful reports also include an `evidence` object, shared by the CLI and
 web API. The web report shows a plain-language explanation (English or Spanish,
-automatically selected from the browser language), a diagram from drand through
-VerifRand and VerifDices to the application, and the actual public Quicknet or Evmnet
-rounds used by the audited dice. For Parchis each normal throw or opening batch uses a later scheduled beacon; the UI has a
-round selector to avoid rendering hundreds of individual cards. Each round includes the verified randomness
+automatically selected from the browser language), a diagram of the service
+chain, and the actual public Quicknet or Evmnet rounds used by the audited dice.
+For Parchis, the diagram follows requests from Parchis to VerifDices, VerifRand
+and drand, with a separate explanation of the result returning in the opposite
+direction. Direct dice audits show the randomness source flowing toward
+VerifDices. Each Parchis throw has its own committed key; independent dice may
+select the same beacon. The UI has a round selector to avoid rendering hundreds
+of individual cards. Each round includes the verified randomness
 and BLS signature, its scheduled publication time, the dice and completed
 outcomes linked to it, and two independent public HTTP endpoints for comparison.
 Network identity and public key are taken from the pinned VerifCrypto constants.

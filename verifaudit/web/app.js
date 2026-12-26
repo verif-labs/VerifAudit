@@ -193,7 +193,9 @@ const evidenceCopy = {
     title: "Where did my dice rolls come from?",
     intro: "The dice were derived from public randomness signed by drand, an external network run by the League of Entropy, a group of independent organizations. VerifAudit checked that source and recalculated every completed outcome in your file.",
     flowLabel: "Randomness flow from drand to the application",
-    drand: "External network publishes a signed random value.",
+    requestFlow: "Request chain",
+    returnFlow: "Results return: drand → VerifRand → VerifDices → Parchis. VerifRand derives a verifiable index from the signed public value, VerifDices maps it to a die face, and Parchis uses it in the game.",
+    drand: "External network publishes signed random values at scheduled intervals, independently of game requests.",
     rand: "A separate committed key for each die derives a provable sequence from that value.",
     dices: "Maps each verified index to a configured face.",
     game: "Uses those faces in the game and records the moves.",
@@ -220,13 +222,13 @@ const evidenceCopy = {
     limitItems: ["The administrator holding a die’s secret key can predict future rolls after the public value is known.", "A final file cannot establish that the commitments really existed before drand published the value, or that the operator did not discard other sessions or hide the end of a history."],
     matched: "Your separately supplied commitment snapshot matches. It matters if you actually saved it before the public round; this check cannot establish when it was saved.",
     unmatched: "No separately saved commitment snapshot was supplied. To establish the timing yourself, save one before the round is published and compare it with the final export.",
-    confirmed: "The revealed roll fixes a board/history prefix for the next personal commitments.",
-    freshDraw: "When a player rolls, only that player’s previously prepared result is revealed.",
+    confirmed: "Asks VerifDices to prepare the next two players’ personal dice and reveals each result on its legal turn.",
+    freshDraw: "Manages independent dice sessions and asks VerifRand for verifiable randomness.",
     binding: "Hash of the preceding board and history",
     claimedObserved: "Receipt seen by game (claimed UTC time)",
     separateMatch: "Matches the separately supplied commitment",
     separateMissing: "No separately supplied observation for this roll",
-    freshRand: "Two players’ next rolls are prepared with independent keys and future rounds.",
+    freshRand: "Commits independent keys, selects an eligible future round and retrieves its public value from drand.",
     freshBeacons: "Opening and tie-break dice share a future beacon but have independent keys. During play the next two players’ personal dice are prepared independently before movement. A six reserves a new result for the repeating player without replacing the other player’s commitment. VerifRand selects each group’s first eligible future beacon across Quicknet and Evmnet. The verifier reconstructs the exact reservations and legal turns; players see only their own result when it is revealed.",
     freshDraws: "Every completed roll has its own verified session and key. Here is the first example for each player. Select any public round above to inspect its signed value; the original JSON contains every proof.",
     chooseRound: "Choose a public round",
@@ -242,7 +244,9 @@ const evidenceCopy = {
     title: "¿De dónde han salido mis tiradas?",
     intro: "Los dados se derivaron de un valor aleatorio público firmado por drand, una red externa gestionada por la League of Entropy, un grupo de organizaciones independientes. VerifAudit comprobó ese origen y recalculó cada resultado completado de tu archivo.",
     flowLabel: "Recorrido de la aleatoriedad desde drand hasta la aplicación",
-    drand: "Una red externa publica un valor aleatorio con su firma.",
+    requestFlow: "Cadena de peticiones",
+    returnFlow: "El resultado vuelve: drand → VerifRand → VerifDices → Parchis. VerifRand deriva un índice verificable del valor público firmado, VerifDices lo convierte en una cara y Parchis la utiliza en la partida.",
+    drand: "Una red externa publica valores aleatorios firmados a intervalos fijos, independientemente de las peticiones del juego.",
     rand: "Cada dado tiene su propia clave fija. Con ella y ese valor obtiene una secuencia demostrable.",
     dices: "Convierte cada índice verificado en una cara del dado.",
     game: "Utiliza las caras obtenidas y registra los movimientos.",
@@ -269,13 +273,13 @@ const evidenceCopy = {
     limitItems: ["El administrador que tiene la clave secreta de un dado puede anticipar las tiradas futuras cuando ya se conoce el valor público.", "Un archivo final no permite demostrar que los compromisos existieran realmente antes de la publicación de drand, ni que el operador no haya descartado otras sesiones u ocultado el final de un historial."],
     matched: "El compromiso inicial que has aportado por separado coincide. Es relevante si lo guardaste antes de la ronda pública; la comprobación no demuestra cuándo lo guardaste.",
     unmatched: "No has aportado un compromiso inicial guardado por separado. Para comprobar tú mismo el momento del compromiso, guárdalo antes de que se publique la ronda y compáralo con el archivo final.",
-    confirmed: "La tirada revelada fija una huella del tablero y del historial para los nuevos compromisos personales.",
-    freshDraw: "Cuando un jugador tira, se revela únicamente el resultado que ya tenía reservado para su propio dado.",
+    confirmed: "Pide a VerifDices preparar los dados personales de los dos próximos jugadores y revela cada resultado cuando corresponde.",
+    freshDraw: "Gestiona sesiones de dados independientes y solicita aleatoriedad verificable a VerifRand.",
     binding: "Huella del tablero e historial anteriores",
     claimedObserved: "Recepción del compromiso por el juego (hora UTC declarada)",
     separateMatch: "Coincide con el compromiso aportado por separado",
     separateMissing: "Sin observación aportada por separado para esta tirada",
-    freshRand: "Prepara las próximas tiradas de dos jugadores con claves y rondas futuras independientes.",
+    freshRand: "Compromete claves independientes, selecciona una ronda futura elegible y consulta su valor público a drand.",
     freshBeacons: "Los dados iniciales y de desempate comparten una ronda futura, con claves independientes. Durante la partida se preparan en paralelo los dados personales de los dos próximos jugadores, antes de mover. Si sale un seis, se reserva otro resultado para quien repite sin sustituir el compromiso del otro jugador. VerifRand elige la primera ronda elegible entre Quicknet y Evmnet para cada grupo. El verificador reconstruye las reservas y los turnos legales; cada jugador solo recibe su resultado cuando le toca.",
     freshDraws: "Cada tirada completada tiene su propia sesión y clave verificadas. Aquí tienes el primer ejemplo de cada jugador. Selecciona cualquier ronda pública arriba para ver su valor firmado; el JSON original contiene todas las pruebas.",
     chooseRound: "Selecciona una ronda pública",
@@ -302,6 +306,32 @@ function proofValues(entries) {
     dl.append(field);
   }
   return dl;
+}
+function renderEvidenceFlow(evidence, game, perRoll, t, total, count) {
+  const flow = $("evidence-flow");
+  flow.replaceChildren();
+  flow.classList.toggle("dice-only", !game);
+  const label = perRoll ? t.requestFlow : t.flowLabel;
+  $("evidence-flow-direction").textContent = label;
+  $("evidence-flow-return").hidden = !perRoll;
+  $("evidence-flow-return").textContent = perRoll ? t.returnFlow : "";
+  flow.setAttribute("aria-label", label);
+  const nodes = perRoll ? [
+    ["Parchis", t.confirmed, "✓ " + t.recorded],
+    ["VerifDices", t.freshDraw, count(total, t.oneResult, t.results)],
+    ["VerifRand", t.freshRand, count(total, t.oneKey, t.keys)],
+    ["drand · Quicknet / Evmnet", t.drand, count(evidence.beacons.length, t.oneRound, t.rounds)]
+  ] : [
+    ["drand · Quicknet / Evmnet", t.drand, count(evidence.beacons.length, t.oneRound, t.rounds)],
+    ["VerifRand", t.rand, count(evidence.dice.length, t.oneKey, t.keys)],
+    ["VerifDices", t.dices, count(total, t.oneResult, t.results)]
+  ];
+  if (game && !perRoll) nodes.push(["Parchis", t.game, "✓ " + t.recorded]);
+  for (const [title, body, value] of nodes) {
+    const node = make("li");
+    node.append(make("strong", title), make("p", body), make("p", value, "flow-value"));
+    flow.append(node);
+  }
 }
 function renderEvidence(report) {
   const section = $("evidence-section");
@@ -330,25 +360,7 @@ function renderEvidence(report) {
     const player = (report.players || []).find(p => p.color === die.id);
     return [die.id, player ? player.name + " (" + (colorNames[die.id] || die.id) + ")" : t.die + " " + (i + 1)];
   }));
-  const flow = $("evidence-flow");
-  flow.classList.toggle("dice-only", !game);
-  flow.setAttribute("aria-label", perRoll?(evidenceLanguage==="es"?"Desde la decisión confirmada hasta la tirada":"From confirmed decision to roll"):t.flowLabel);
-  const nodes = perRoll ? [
-    ["Parchis", t.confirmed, "✓ " + t.recorded],
-    ["VerifRand", t.freshRand, count(total, t.oneKey, t.keys)],
-    ["drand · Quicknet / Evmnet", t.drand, count(evidence.beacons.length, t.oneRound, t.rounds)],
-    ["VerifDices", t.freshDraw, count(total, t.oneResult, t.results)]
-  ] : [
-    ["drand · Quicknet / Evmnet", t.drand, count(evidence.beacons.length, t.oneRound, t.rounds)],
-    ["VerifRand", t.rand, count(evidence.dice.length, t.oneKey, t.keys)],
-    ["VerifDices", t.dices, count(total, t.oneResult, t.results)]
-  ];
-  if (game && !perRoll) nodes.push(["Parchis", t.game, "✓ " + t.recorded]);
-  for (const [title, body, value] of nodes) {
-    const node = make("li");
-    node.append(make("strong", title), make("p", body), make("p", value, "flow-value"));
-    flow.append(node);
-  }
+  renderEvidenceFlow(evidence, game, perRoll, t, total, count);
   $("evidence-independent").append(make("strong", t.independentTitle), make("p", t.independent), evidenceLink(t.website, chain.website_url));
   function beaconCard(record) {
     const card = make("article", undefined, "evidence-card");

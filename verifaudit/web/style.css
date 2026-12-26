@@ -112,6 +112,8 @@ footer {max-width:1108px;width:100%;margin:0 auto;padding:10px 24px 30px;color:v
 .language-switch {display:flex;gap:3px;padding:3px;background:var(--bg);border:1px solid var(--line);border-radius:8px;flex-shrink:0}
 .language-switch button {width:auto;padding:7px 10px;font-size:.76rem;background:transparent;color:var(--muted)}
 .language-switch button[aria-pressed=true] {background:var(--surface);color:var(--text);box-shadow:0 1px 5px #0001}
+.flow-direction {font-size:.82rem;font-weight:650;color:var(--text);margin:0 0 9px}
+.flow-return {font-size:.85rem;margin:-5px 0 18px}
 .evidence-flow {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:22px;list-style:none;padding:0;margin:0 0 18px}
 .evidence-flow.dice-only {grid-template-columns:repeat(3,minmax(0,1fr))}
 .evidence-flow li {border:1px solid var(--line);border-radius:12px;padding:15px;position:relative;min-width:0;background:var(--bg)}
