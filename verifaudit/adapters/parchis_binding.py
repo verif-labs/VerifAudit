@@ -152,9 +152,9 @@ def check_move_automation(data, event, floor):
     bot = event.get("bot", False)
     reason = event.get("bot_reason")
     if bot:
-        if reason not in ("bot", "away", "timeout"):
+        if reason not in ("bot", "auto", "away", "timeout"):
             raise ValueError("Invalid bot reason")
-        if reason != "bot" and data["mode"] != "online":
+        if reason in ("away", "timeout") and data["mode"] != "online":
             raise ValueError("Online automation in a local game")
     elif "bot_reason" in event:
         raise ValueError("Bot reason attached to a non-bot move")

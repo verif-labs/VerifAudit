@@ -218,7 +218,7 @@ and rate/body-size limits on public verifier deployments.
   bonuses, three-six penalty, final positions and winner. A marked bot move
   must follow the deterministic capture, safety, most-advanced exposed piece,
   or least-advanced protected piece strategy, in that order. The same check
-  applies to moves marked as `timeout` or `away`. The verifier checks the
+  applies to moves marked as voluntary `auto`, `timeout` or `away`. The verifier checks the
   reason, online-only policy and claimed timeout deadline arithmetic, not
   independent wall-clock timing, physical presence or a lost connection.
   A bot marker is not cryptographic proof of who acted.

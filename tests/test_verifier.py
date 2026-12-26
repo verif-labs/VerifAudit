@@ -66,7 +66,7 @@ def beacon_for(number):
     )
 
 
-def generate_audit(max_rolls=12, colors=None, bots=(), bot_reason="bot"):
+def generate_audit(max_rolls=12, colors=None, bots=(), bot_reason="bot", mode=None):
     colors = colors or ["yellow", "red"]
     game = rules.new_game(colors)
     counters = dict.fromkeys(colors, 0)
@@ -215,7 +215,7 @@ def generate_audit(max_rolls=12, colors=None, bots=(), bot_reason="bot"):
     return {
         "format": ParchisAudit.format,
         "room": ROOM,
-        "mode": "local" if bot_reason == "bot" else "online",
+        "mode": mode or ("local" if bot_reason in ("bot", "auto") else "online"),
         "move_timeout_ms": 5000,
         "players": [{"color": color, "name": f"Player {i + 1}"} for i, color in enumerate(colors)],
         "events": events,
@@ -729,4 +729,16 @@ def test_online_automation_replayed_and_claims_validated(reason):
         event["timeout"]["decided_at_ms"] = event["timeout"]["deadline_ms"] - 1
     else:
         tampered["mode"] = "local"
+    failed(verify_document(tampered), "game")
+
+
+@pytest.mark.parametrize("mode", ["local", "online"])
+def test_voluntary_auto_moves_use_the_same_verified_bot_strategy(mode):
+    data = generate_audit(max_rolls=80, bots=("yellow", "red"), bot_reason="auto", mode=mode)
+    report = verify_document(data)
+    assert report["verified"], report["checks"]
+    assert any(e.get("bot_reason") == "auto" for e in data["events"])
+    tampered = copy.deepcopy(data)
+    event = next(e for e in tampered["events"] if e.get("bot_reason") == "auto")
+    event["piece"] = 4
     failed(verify_document(tampered), "game")
