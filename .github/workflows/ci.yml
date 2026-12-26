@@ -5,8 +5,13 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  release:
+    types: [published]
 permissions:
   contents: read
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: verif-labs/verifaudit
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -28,3 +33,42 @@ jobs:
       - run: node --check verifaudit/web/app.js
       - run: node --test tests/*.cjs
       - run: python -m build && python -m twine check dist/*
+
+  container-build:
+    needs: test
+    # PR images are published only for branches owned by this repository.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Log in to GitHub Container Registry
+        uses: redhat-actions/podman-login@v2
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build image with Buildah
+        id: build-image
+        uses: redhat-actions/buildah-build@v3
+        with:
+          image: ${{ env.IMAGE_NAME }}
+          tags: |
+            ${{ github.sha }}
+            ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.number) || '' }}
+            ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && 'latest' || '' }}
+            ${{ github.event_name == 'release' && github.event.release.tag_name || '' }}
+            ${{ github.event_name == 'release' && 'stable' || '' }}
+          containerfiles: |
+            ./Containerfile
+          layers: true
+      - name: Push image to GHCR
+        uses: redhat-actions/push-to-registry@v3
+        with:
+          image: ${{ steps.build-image.outputs.image }}
+          tags: ${{ steps.build-image.outputs.tags }}
+          registry: ${{ env.REGISTRY }}

@@ -12,6 +12,23 @@ API keys or databases.
 Requires Python 3.13 or newer. CI tests Python **3.13, 3.14 and 3.15**.
 Installation uses the published VerifCrypto 0.1.3 package from PyPI.
 
+## Container deployment
+
+CI publishes `ghcr.io/verif-labs/verifaudit` to GitHub Container Registry
+using the same tagging policy as the other VerifLabs services: commit SHA,
+`pr-N` for repository-owned PRs, `latest` from main, and release tags.
+
+```bash
+podman run --rm -p 8003:8003 ghcr.io/verif-labs/verifaudit:latest
+```
+
+Open <http://localhost:8003>. The container runs as a non-root user and
+requires no database, persistent volume, API credentials or upstream
+service access. Configure Parchis' `PARCHIS_VERIFAUDIT_URL` to the
+browser-visible HTTPS origin of this verifier. The `/healthz` endpoint
+is available for container and Kubernetes health probes. Authenticate to
+GHCR if the package is private.
+
 ## Verify a game offline
 
 Save a Parchis audit from **Pruebas** (or the final statistics screen).
