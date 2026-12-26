@@ -1,4 +1,4 @@
-"""Canonical v8 commitments to the exact confirmed game/history prefix."""
+"""Canonical v9 commitments to the exact confirmed game/history prefix."""
 
 import hashlib
 import json
@@ -57,8 +57,8 @@ def normal_queue(room, game, counters, history, retained=()):
                 "sequence": sequence,
                 "after_sequence": after,
                 "binding": binding,
-                "key": f"parchis:v8:{room}:{color}:{index}",
-                "group": f"parchis:v8:{room}:{sequence}:{binding}",
+                "key": f"parchis:v9:{room}:{color}:{index}",
+                "group": f"parchis:v9:{room}:{sequence}:{binding}",
             }
         )
         sequence += 1
@@ -82,8 +82,8 @@ def opening_identities(room, game, counters, history):
             "sequence": first + offset,
             "after_sequence": first - 1,
             "binding": binding,
-            "key": f"parchis:v8:{room}:{first + offset}",
-            "group": f"parchis:v8:{room}:{first}:{binding}",
+            "key": f"parchis:v9:{room}:{first + offset}",
+            "group": f"parchis:v9:{room}:{first}:{binding}",
             "opening_round": game["opening_round"],
         }
         for offset, color in enumerate(game["candidates"])
@@ -118,7 +118,7 @@ def roll_groups(events):
 
 def configuration(room, identity):
     context = (
-        f"parchis:v8:{room}:{identity['color']}:{identity['index']}:"
+        f"parchis:v9:{room}:{identity['color']}:{identity['index']}:"
         f"{identity['sequence']}:{identity['binding']}"
     )
     return {"context": context, "dice": [[1, 2, 3, 4, 5, 6]], "group": identity["group"]}
@@ -137,3 +137,46 @@ def preparation_floor(reservation, prior):
         ),
         default=0,
     )
+
+
+def check_automation_policy(data):
+    """The exported timing policy is a claim, not an external timestamp."""
+    if data["mode"] not in ("local", "online") or not (
+        type(data["move_timeout_ms"]) is int and 1 <= data["move_timeout_ms"] <= 300000
+    ):
+        raise ValueError("Invalid game automation policy")
+
+
+def check_move_automation(data, event, floor):
+    """Check bot provenance and declared deadline arithmetic during replay."""
+    bot = event.get("bot", False)
+    reason = event.get("bot_reason")
+    if bot:
+        if reason not in ("bot", "auto", "away", "timeout"):
+            raise ValueError("Invalid bot reason")
+        if reason in ("away", "timeout") and data["mode"] != "online":
+            raise ValueError("Online automation in a local game")
+    elif "bot_reason" in event:
+        raise ValueError("Bot reason attached to a non-bot move")
+    if reason != "timeout":
+        if "timeout" in event:
+            raise ValueError("Timeout metadata on a non-timeout move")
+        return floor
+    timing = event["timeout"]
+    if not isinstance(timing, dict) or set(timing) != {
+        "started_at_ms",
+        "deadline_ms",
+        "decided_at_ms",
+    }:
+        raise ValueError("Invalid timeout metadata")
+    start, deadline, decided = (
+        timing[k] for k in ("started_at_ms", "deadline_ms", "decided_at_ms")
+    )
+    if not (
+        all(type(value) is int for value in (start, deadline, decided))
+        and start >= floor
+        and deadline == start + data["move_timeout_ms"]
+        and decided >= deadline
+    ):
+        raise ValueError("Invalid claimed movement timeout")
+    return decided

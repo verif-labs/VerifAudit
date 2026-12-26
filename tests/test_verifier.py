@@ -66,7 +66,7 @@ def beacon_for(number):
     )
 
 
-def generate_audit(max_rolls=12, colors=None, bots=()):
+def generate_audit(max_rolls=12, colors=None, bots=(), bot_reason="bot", mode=None):
     colors = colors or ["yellow", "red"]
     game = rules.new_game(colors)
     counters = dict.fromkeys(colors, 0)
@@ -180,8 +180,17 @@ def generate_audit(max_rolls=12, colors=None, bots=()):
         fill()
         while game["phase"] == "move":
             color = game["turn"]
-            bot = color in bots
             forced = rules.forced_piece(game)
+            bot = color in bots and (bot_reason != "timeout" or forced is None)
+            metadata = {"bot": True, "bot_reason": bot_reason} if bot else {}
+            if bot and bot_reason == "timeout":
+                start = round_time_ms(number - 1)
+                metadata["timeout"] = {
+                    "started_at_ms": start,
+                    "deadline_ms": start + 5000,
+                    "decided_at_ms": start + 5000,
+                }
+                number += 2
             piece = (
                 rules.bot_piece(game)
                 if bot
@@ -197,7 +206,7 @@ def generate_audit(max_rolls=12, colors=None, bots=()):
                     "color": color,
                     "piece": piece,
                     "automatic": not bot and forced is not None,
-                    **({"bot": True} if bot else {}),
+                    **metadata,
                     "notes": game["notes"],
                     "motion": {"before": before, "after": copy.deepcopy(game["positions"])},
                 }
@@ -206,6 +215,8 @@ def generate_audit(max_rolls=12, colors=None, bots=()):
     return {
         "format": ParchisAudit.format,
         "room": ROOM,
+        "mode": mode or ("local" if bot_reason in ("bot", "auto") else "online"),
+        "move_timeout_ms": 5000,
         "players": [{"color": color, "name": f"Player {i + 1}"} for i, color in enumerate(colors)],
         "events": events,
         "game": game,
@@ -704,3 +715,30 @@ def test_prefetched_personal_dice_can_be_consumed_out_of_reservation_order():
 def test_second_personal_commitment_cannot_be_removed(document):
     document["pending"].pop()
     assert not verify_document(document)["verified"]
+
+
+@pytest.mark.parametrize("reason", ["away", "timeout"])
+def test_online_automation_replayed_and_claims_validated(reason):
+    data = generate_audit(max_rolls=80, bots=("yellow", "red"), bot_reason=reason)
+    report = verify_document(data)
+    assert report["verified"], report["checks"]
+    assert any(e.get("bot_reason") == reason for e in data["events"])
+    tampered = copy.deepcopy(data)
+    event = next(e for e in tampered["events"] if e.get("bot_reason") == reason)
+    if reason == "timeout":
+        event["timeout"]["decided_at_ms"] = event["timeout"]["deadline_ms"] - 1
+    else:
+        tampered["mode"] = "local"
+    failed(verify_document(tampered), "game")
+
+
+@pytest.mark.parametrize("mode", ["local", "online"])
+def test_voluntary_auto_moves_use_the_same_verified_bot_strategy(mode):
+    data = generate_audit(max_rolls=80, bots=("yellow", "red"), bot_reason="auto", mode=mode)
+    report = verify_document(data)
+    assert report["verified"], report["checks"]
+    assert any(e.get("bot_reason") == "auto" for e in data["events"])
+    tampered = copy.deepcopy(data)
+    event = next(e for e in tampered["events"] if e.get("bot_reason") == "auto")
+    event["piece"] = 4
+    failed(verify_document(tampered), "game")
