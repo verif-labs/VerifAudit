@@ -3,7 +3,7 @@
 Open-source auditing and verification toolkit for the VerifLabs ecosystem.
 
 **v0.1.0 — prototype, not independently audited.** Supports the current
-`parchis-audit-v7` export from Parchis and `verifdices-audit-v2` for arbitrary
+`parchis-audit-v8` export from Parchis and `verifdices-audit-v2` for arbitrary
 configured dice sessions. It uses the public
 [VerifCrypto](https://github.com/verif-labs/VerifCrypto) PyPI package, not the
 private Parchis, VerifDices or VerifRand servers, their source repositories,
@@ -179,18 +179,20 @@ and rate/body-size limits on public verifier deployments.
 
 ## What is verified
 
-- Audit format and committed configuration; for Parchis v7, player seat order and
+- Audit format and committed configuration; for Parchis v8, player seat order and
   one fresh D6 session per throw. No legacy Parchis formats are accepted.
-- The per-throw reservation binds the room, player, personal and global index,
-  and SHA-256 of the confirmed post-roll state and incremental event-history
-  hash before the preceding player's movement. The verifier derives the next
-  legal player from the revealed previous result independently, and requires
-  that exact reservation after all moves and bonuses. The claimed draw
-  request/completion times must follow the committed beacon; the player may
-  request the reveal later. Only a victory can leave a final unused
-  reservation, with no result included in game statistics.
-  Each consecutive normal throw or simultaneous opening/tie-break batch uses
-  strictly later scheduled beacons and each die has a distinct key. The verifier
+- Each reservation binds the room, player, personal index, reservation
+  sequence and the hash of the confirmed post-roll game/history at creation.
+  The verifier reconstructs the two-player lookahead independently: the next
+  two distinct players' dice are prepared concurrently; a six repeat reserves
+  a fresh die for the repeating player without changing the following player's
+  commitment. It verifies the exact personal reservation consumed on each
+  legal turn, with a separate contiguous reveal sequence. The claimed draw
+  request/completion times follow the committed beacon. Only victory can
+  leave two unused reservations, with no results in statistics.
+  Separate normal reservations have distinct groups and keys, but can
+  independently select the same public beacon or be revealed out of beacon
+  order. The verifier
   reconstructs the first eligible Quicknet/Evmnet beacon from VerifRand
   allocation time and recorded margin. Each receipt binds its allocation ID.
   The opening dice share one exact allocation; all commitments must precede the selected beacon
@@ -230,10 +232,10 @@ A successful report establishes **consistency of the supplied history**,
 not unconditional fairness. A game or randomness operator could abandon a
 game, hide other sessions, suppress an export or present a consistent prefix.
 For the Parchis per-roll protocol, the VerifRand administrator can predict
-the prepared next result after its public beacon because it holds the VRF
-secret. Parchis also prefetches the next result after the prior face is
-revealed and before the previous move may be decided. A malicious game
-operator could use this advance knowledge. Ordinary players cannot retrieve
+prepared results after their public beacons because it holds the VRF
+secrets. Parchis prefetches two personal dice ahead: its operator may know
+both results before the corresponding plays. A malicious game operator could
+use this advance knowledge. Ordinary players cannot retrieve
 unrevealed results without the service credentials; the honest game logic
 does not use the result to decide moves. Generic VerifDices sessions still
 allow a sequence of draws from one beacon. Claimed timestamps in the JSON are not

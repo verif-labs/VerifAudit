@@ -1,4 +1,4 @@
-"""Canonical v7 commitments to the exact confirmed game/history prefix."""
+"""Canonical v8 commitments to the exact confirmed game/history prefix."""
 
 import hashlib
 import json
@@ -20,26 +20,49 @@ def binding_hash(game, history):
     return hashlib.sha256(canonical({"game": game, "history": history})).hexdigest()
 
 
-def roll_identity(room, game, counters, history):
-    # Once the preceding face is known, all legal moves and bonuses preserve
-    # the same next turn (except a victory, which needs no further roll).
+LOOKAHEAD = 2
+
+
+def normal_queue(room, game, counters, history, retained=()):
+    """Reserve each of the next two distinct players' next personal rolls.
+
+    A six can put the same player back at the head. Never replace the
+    following player's already committed reservation.
+    """
     if game["phase"] not in ("roll", "move"):
         raise ValueError("Normal reservation requires a revealed result")
+    colors = game["colors"]
     color = game["turn"]
     if game["phase"] == "move" and game["last_roll"]["value"] != 6:
-        colors = game["colors"]
         color = colors[(colors.index(color) + 1) % len(colors)]
-    index = counters[color] + 1
-    sequence = sum(counters.values()) + 1
+    wanted = [colors[(colors.index(color) + i) % len(colors)] for i in range(LOOKAHEAD)]
+    existing = {p["color"]: p for p in retained}
+    if len(existing) != len(retained) or not existing.keys() <= set(wanted):
+        raise ValueError("An existing reservation cannot be discarded")
+    after = sum(counters.values())
+    sequence = after + len(retained) + 1
     binding = binding_hash(game, history)
-    return {
-        "color": color,
-        "index": index,
-        "sequence": sequence,
-        "binding": binding,
-        "key": f"parchis:v7:{room}:{sequence}",
-        "group": f"parchis:v7:{room}:{sequence}:{binding}",
-    }
+    queue = []
+    for color in wanted:
+        index = counters[color] + 1
+        if color in existing:
+            if existing[color]["index"] != index:
+                raise ValueError("An existing reservation cannot be replaced")
+            queue.append(existing[color])
+            continue
+        queue.append(
+            {
+                "color": color,
+                "index": index,
+                "sequence": sequence,
+                "after_sequence": after,
+                "binding": binding,
+                "key": f"parchis:v8:{room}:{color}:{index}",
+                "group": f"parchis:v8:{room}:{sequence}:{binding}",
+            }
+        )
+        sequence += 1
+    return queue
 
 
 def pending_items(pending):
@@ -57,9 +80,10 @@ def opening_identities(room, game, counters, history):
             "color": color,
             "index": counters[color] + 1,
             "sequence": first + offset,
+            "after_sequence": first - 1,
             "binding": binding,
-            "key": f"parchis:v7:{room}:{first + offset}",
-            "group": f"parchis:v7:{room}:{first}:{binding}",
+            "key": f"parchis:v8:{room}:{first + offset}",
+            "group": f"parchis:v8:{room}:{first}:{binding}",
             "opening_round": game["opening_round"],
         }
         for offset, color in enumerate(game["candidates"])
@@ -94,7 +118,22 @@ def roll_groups(events):
 
 def configuration(room, identity):
     context = (
-        f"parchis:v7:{room}:{identity['color']}:{identity['index']}:"
+        f"parchis:v8:{room}:{identity['color']}:{identity['index']}:"
         f"{identity['sequence']}:{identity['binding']}"
     )
     return {"context": context, "dice": [[1, 2, 3, 4, 5, 6]], "group": identity["group"]}
+
+
+def preparation_floor(reservation, prior):
+    """Only the revealed prefix at reservation time constrains its beacon."""
+    return max(
+        (
+            max(
+                p["requested_at_ms"],
+                p["draw_completed_at_ms"],
+                p["commitment"]["dice"][0]["receipt"]["scheduled_at_ms"],
+            )
+            for p in prior[: reservation["after_sequence"]]
+        ),
+        default=0,
+    )

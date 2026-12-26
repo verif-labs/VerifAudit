@@ -21,8 +21,8 @@ from verifaudit.adapters.parchis import ALGORITHM, ParchisAudit, configuration, 
 from verifaudit.adapters.parchis_binding import (
     ZERO_HISTORY,
     advance_history,
+    normal_queue,
     opening_identities,
-    roll_identity,
 )
 from verifaudit.cli import main
 from verifaudit.document import parse_document
@@ -72,7 +72,7 @@ def generate_audit(max_rolls=12, colors=None, bots=()):
     counters = dict.fromkeys(colors, 0)
     events = []
     history = ZERO_HISTORY
-    next_identity = None
+    queue = []
 
     def append(event):
         nonlocal history
@@ -121,20 +121,29 @@ def generate_audit(max_rolls=12, colors=None, bots=()):
         )
         return reservation, anchor, key
 
-    def identities():
-        if game["phase"] == "opening":
-            return opening_identities(ROOM, game, counters, history)
-        if game["phase"] in ("roll", "move"):
-            return [next_identity]
-        return []
-
     number = 1
+
+    def fill():
+        nonlocal queue
+        if game["phase"] == "opening":
+            queue = [prepare(r, number) for r in opening_identities(ROOM, game, counters, history)]
+        else:
+            retained = {r["sequence"]: (r, anchor, key) for r, anchor, key in queue}
+            identities = normal_queue(ROOM, game, counters, history, [r for r, _, _ in queue])
+            queue = [
+                retained[r["sequence"]] if r["sequence"] in retained else prepare(r, number)
+                for r in identities
+            ]
+
+    fill()
     while game["phase"] != "finished" and sum(counters.values()) < max_rolls:
-        batch = identities()
+        opening = game["phase"] == "opening"
+        batch = queue if opening else queue[:1]
         if sum(counters.values()) + len(batch) > max_rolls:
             break
-        for reservation, anchor, key in [prepare(r, number) for r in batch]:
-            reservation["requested_at_ms"] = anchor.receipt.scheduled_at_ms
+        queue = [] if opening else queue[1:]
+        for reservation, anchor, key in batch:
+            reservation["requested_at_ms"] = round_time_ms(number)
             reservation["draw_requested_at_ms"] = anchor.receipt.scheduled_at_ms
             reservation["draw_completed_at_ms"] = anchor.receipt.scheduled_at_ms
             session = copy.deepcopy(reservation["commitment"])
@@ -154,6 +163,7 @@ def generate_audit(max_rolls=12, colors=None, bots=()):
                     "index": index,
                     "value": face,
                     "purpose": purpose,
+                    "roll_sequence": sum(counters.values()),
                     "reservation": reservation,
                     "session": session,
                     "proof": {
@@ -166,9 +176,8 @@ def generate_audit(max_rolls=12, colors=None, bots=()):
                     "notes": game["notes"],
                 }
             )
-        if game["phase"] in ("roll", "move"):
-            next_identity = roll_identity(ROOM, game, counters, history)
         number += 1
+        fill()
         while game["phase"] == "move":
             color = game["turn"]
             bot = color in bots
@@ -193,17 +202,15 @@ def generate_audit(max_rolls=12, colors=None, bots=()):
                     "motion": {"before": before, "after": copy.deepcopy(game["positions"])},
                 }
             )
-    pending = [prepare(r, number)[0] for r in identities()]
-    if game["phase"] != "opening":
-        pending = pending[0] if pending else None
+    pending = [r for r, _, _ in queue]
     return {
         "format": ParchisAudit.format,
         "room": ROOM,
         "players": [{"color": color, "name": f"Player {i + 1}"} for i, color in enumerate(colors)],
         "events": events,
         "game": game,
-        "pending": pending,
-        "unused": prepare(next_identity, number)[0] if game["phase"] == "finished" else None,
+        "pending": pending if game["phase"] != "finished" else None,
+        "unused": pending if game["phase"] == "finished" else None,
     }
 
 
@@ -348,7 +355,7 @@ def test_index_gap(document):
 
 def test_roll_omitted(document):
     document["events"].pop(0)
-    failed(verify_document(document), "rolls")
+    failed(verify_document(document), "commitments")
 
 
 def test_bad_move(document):
@@ -398,9 +405,11 @@ def test_final_state_tampered(document):
 
 
 def test_pending_action(document):
-    document["pending"]["requested_at_ms"] = document["pending"]["observed_at_ms"]
+    document["pending"][0]["requested_at_ms"] = max(
+        p["observed_at_ms"] for p in document["pending"]
+    )
     assert verify_document(document)["pending"] is True
-    document["pending"]["key"] = "different"
+    document["pending"][0]["key"] = "different"
     failed(verify_document(document), "game")
 
 
@@ -671,3 +680,27 @@ def test_import_bounds_and_duplicate_json_keys(monkeypatch):
         assert client.post("/import", data={"audit": " " * 9}).status_code == 413
         monkeypatch.setattr(server, "MAX_IMPORT_BYTES", 12)
         assert client.post("/import", data={"audit": " " * 20}).status_code == 413
+
+
+def test_prefetched_personal_dice_can_be_consumed_out_of_reservation_order():
+    data = generate_audit(max_rolls=80, colors=list(rules.COLORS), bots=rules.COLORS)
+    rolls = [e for e in data["events"] if e["type"] == "roll"]
+    assert any(e["roll_sequence"] != e["reservation"]["sequence"] for e in rolls)
+    assert verify_document(data, observation_for(data))["verified"]
+    # The player's reserve was bound to one exact earlier prefix. Changing
+    # that claimed prefix without changing the commit must fail replay.
+    changed = copy.deepcopy(data)
+    reservation = next(
+        e["reservation"]
+        for e in changed["events"]
+        if e["type"] == "roll"
+        and e["purpose"] == "roll"
+        and e["reservation"]["after_sequence"] >= 4
+    )
+    reservation["after_sequence"] -= 1
+    assert not verify_document(changed)["verified"]
+
+
+def test_second_personal_commitment_cannot_be_removed(document):
+    document["pending"].pop()
+    assert not verify_document(document)["verified"]
