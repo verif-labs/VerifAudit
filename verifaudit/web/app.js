@@ -218,7 +218,8 @@ const evidenceCopy = {
     noRolls: "This die has no completed rolls yet; its public anchor was verified.",
     proven: "What this proves", limits: "What it cannot prove alone",
     provenItems: ["The public random value and signature are genuine for the specified drand round.", "With the same committed key, round and roll index, there is only one valid result. If the game changes a 4 to a 6, for example, verification fails."],
-    gameProven: "The supplied moves and final board match the Parchis rules implemented by this verifier.",
+    gameProven: "The moves and final board match the Parchis rules, including the bot strategy for timeout and Away moves.",
+    automationLimit: "The audit checks the claimed movement deadlines and automatic choices, not whether a player actually disconnected or the timeout elapsed in real time.",
     limitItems: ["The administrator holding a die’s secret key can predict future rolls after the public value is known.", "A final file cannot establish that the commitments really existed before drand published the value, or that the operator did not discard other sessions or hide the end of a history."],
     matched: "Your separately supplied commitment snapshot matches. It matters if you actually saved it before the public round; this check cannot establish when it was saved.",
     unmatched: "No separately saved commitment snapshot was supplied. To establish the timing yourself, save one before the round is published and compare it with the final export.",
@@ -269,7 +270,8 @@ const evidenceCopy = {
     noRolls: "Este dado aún no tiene tiradas completas; se verificó su anclaje público.",
     proven: "Qué demuestra", limits: "Qué no puede demostrar por sí solo",
     provenItems: ["El valor aleatorio público y su firma son auténticos para la ronda indicada de drand.", "Con la misma clave comprometida, ronda e índice de tirada solo hay un resultado válido. Si el juego cambia un 4 por un 6, por ejemplo, la verificación falla."],
-    gameProven: "Las jugadas aportadas y el tablero final coinciden con las reglas de parchís implementadas por este verificador.",
+    gameProven: "Las jugadas y el tablero final coinciden con las reglas de parchís, incluida la estrategia de los bots aplicada por tiempo agotado o en modo Away.",
+    automationLimit: "La auditoría comprueba los plazos declarados y las decisiones automáticas, no si un jugador se desconectó realmente ni si transcurrió ese tiempo real.",
     limitItems: ["El administrador que tiene la clave secreta de un dado puede anticipar las tiradas futuras cuando ya se conoce el valor público.", "Un archivo final no permite demostrar que los compromisos existieran realmente antes de la publicación de drand, ni que el operador no haya descartado otras sesiones u ocultado el final de un historial."],
     matched: "El compromiso inicial que has aportado por separado coincide. Es relevante si lo guardaste antes de la ronda pública; la comprobación no demuestra cuándo lo guardaste.",
     unmatched: "No has aportado un compromiso inicial guardado por separado. Para comprobar tú mismo el momento del compromiso, guárdalo antes de que se publique la ronda y compáralo con el archivo final.",
@@ -426,7 +428,7 @@ function renderEvidence(report) {
     details.append(proofValues(values)); card.append(details); $("draws-grid").append(card);
   }
   const proven = [...t.provenItems], limited = [...t.limitItems];
-  if (game) proven.push(t.gameProven);
+  if (game) {proven.push(t.gameProven);limited.push(t.automationLimit);}
   if(perRoll) {
     proven.push(t.freshProven);
     limited[0]=t.freshLimit;

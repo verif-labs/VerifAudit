@@ -1,4 +1,4 @@
-"""Public verification of per-roll, history-bound Parchis v8 commitments."""
+"""Public verification of per-roll, history-bound Parchis v9 commitments."""
 
 import copy
 import re
@@ -9,6 +9,8 @@ from verifaudit.adapters.parchis_binding import (
     ZERO_HISTORY,
     advance_history,
     canonical,
+    check_automation_policy,
+    check_move_automation,
     configuration,
     normal_queue,
     opening_identities,
@@ -44,7 +46,7 @@ def session_id(config):
 
 
 class ParchisAudit:
-    format = "parchis-audit-v8"
+    format = "parchis-audit-v9"
     scope = "game"
 
     def __init__(self, data, observed=None):
@@ -62,6 +64,7 @@ class ParchisAudit:
 
     def validate_format(self):
         data = self.data
+        check_automation_policy(data)
         require(
             isinstance(data["room"], str) and re.fullmatch(r"[a-f0-9]{32}", data["room"]),
             "Invalid room identifier",
@@ -330,6 +333,7 @@ class ParchisAudit:
 
         opening = []
         expected_normal = []
+        decision_floor = 0
 
         def check_identity(reservation, expected):
             require(
@@ -368,11 +372,20 @@ class ParchisAudit:
                 require(game["phase"] in ("opening", "roll"), "Roll before final movement decision")
                 rules.apply_roll(game, self.faces[pos])
                 counters[color] += 1
+                reservation = event["reservation"]
+                decision_floor = max(
+                    reservation["requested_at_ms"],
+                    reservation["draw_completed_at_ms"],
+                    decision_floor,
+                )
             else:
                 automatic = event.get("automatic", False)
                 bot = event.get("bot", False)
                 require(type(automatic) is bool, "Invalid automatic move flag")
                 require(type(bot) is bool and not (bot and automatic), "Invalid bot move flag")
+                decision_floor = check_move_automation(self.data, event, decision_floor)
+                if event.get("bot_reason") == "timeout":
+                    require(rules.forced_piece(game) is None, "Timeout used for a forced move")
                 if bot:
                     require(event["piece"] == rules.bot_piece(game), "Incorrect bot move")
                 else:

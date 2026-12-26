@@ -3,7 +3,7 @@
 Open-source auditing and verification toolkit for the VerifLabs ecosystem.
 
 **v0.1.0 — prototype, not independently audited.** Supports the current
-`parchis-audit-v8` export from Parchis and `verifdices-audit-v2` for arbitrary
+`parchis-audit-v9` export from Parchis and `verifdices-audit-v2` for arbitrary
 configured dice sessions. It uses the public
 [VerifCrypto](https://github.com/verif-labs/VerifCrypto) PyPI package, not the
 private Parchis, VerifDices or VerifRand servers, their source repositories,
@@ -183,7 +183,7 @@ and rate/body-size limits on public verifier deployments.
 
 ## What is verified
 
-- Audit format and committed configuration; for Parchis v8, player seat order and
+- Audit format and committed configuration; for Parchis v9, player seat order and
   one fresh D6 session per throw. No legacy Parchis formats are accepted.
 - Each reservation binds the room, player, personal index, reservation
   sequence and the hash of the confirmed post-roll game/history at creation.
@@ -217,8 +217,11 @@ and rate/body-size limits on public verifier deployments.
   turns, forced, manual and bot moves, safe squares, barriers, capture and goal
   bonuses, three-six penalty, final positions and winner. A marked bot move
   must follow the deterministic capture, safety, most-advanced exposed piece,
-  or least-advanced protected piece strategy, in that order. The bot marker
-  itself is not a cryptographic proof that a bot rather than a human acted.
+  or least-advanced protected piece strategy, in that order. The same check
+  applies to moves marked as `timeout` or `away`. The verifier checks the
+  reason, online-only policy and claimed timeout deadline arithmetic, not
+  independent wall-clock timing, physical presence or a lost connection.
+  A bot marker is not cryptographic proof of who acted.
 - Pending roll metadata and consistency of the optional observed commitments.
 
 The public wire-protocol models and validators follow the VerifDices v2 specification;
