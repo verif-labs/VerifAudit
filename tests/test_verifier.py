@@ -557,3 +557,117 @@ def test_wrong_prefetch_time_is_rejected(document):
 def test_unused_reservation_cannot_be_injected_into_unfinished_game(document):
     document["unused"] = copy.deepcopy(document["pending"])
     failed(verify_document(document), "commitments")
+
+
+def test_browser_import_preserves_exact_files_and_independent_verification(document):
+    import base64
+    from html.parser import HTMLParser
+
+    from fastapi.testclient import TestClient
+
+    from verifaudit.server import app
+
+    class Files(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.files, self.active = {}, None
+
+        def handle_starttag(self, tag, attrs):
+            name = dict(attrs).get("id", "")
+            if tag == "textarea" and name.startswith("imported-"):
+                self.active = name
+                self.files[name] = ""
+
+        def handle_endtag(self, tag):
+            if tag == "textarea":
+                self.active = None
+
+        def handle_data(self, data):
+            if self.active:
+                self.files[self.active] += data
+
+    # A hostile display name is still data, never markup or executable code.
+    document["players"][0]["name"] = "</textarea><script>x"
+    audit_json = json.dumps(document, indent=2)
+    observed_json = json.dumps(observation_for(document))
+    with TestClient(app) as client:
+        page = client.post(
+            "/import",
+            data={"audit": audit_json, "observed": observed_json},
+            headers={
+                "sec-fetch-mode": "navigate",
+                "sec-fetch-dest": "document",
+                "sec-fetch-site": "cross-site",
+            },
+        )
+        assert page.status_code == 200
+        assert page.headers["cache-control"] == "no-store"
+        assert "</textarea><script>x" not in page.text
+        files = Files()
+        files.feed(page.text)
+        files.files = {
+            key: base64.b64decode(value).decode("utf-8") for key, value in files.files.items()
+        }
+        assert files.files == {"imported-audit": audit_json, "imported-observed": observed_json}
+        report = client.post(
+            "/api/v1/verify",
+            json={
+                "audit": files.files["imported-audit"],
+                "observed": files.files["imported-observed"],
+            },
+        )
+        assert report.status_code == 200
+        assert report.json()["verified"] and report.json()["observation_matched"]
+        # Direct JSON API still rejects cross-site requests.
+        assert (
+            client.post(
+                "/api/v1/verify",
+                json={"audit": audit_json},
+                headers={"sec-fetch-site": "cross-site"},
+            ).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                "/import", data={"audit": "{}"}, headers={"sec-fetch-mode": "cors"}
+            ).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                "/import", data={"audit": "{}"}, headers={"sec-fetch-dest": "iframe"}
+            ).status_code
+            == 403
+        )
+        assert client.post("/import", json={"audit": "{}"}).status_code == 415
+        assert client.post("/import", data={"observed": "{}"}).status_code == 400
+        assert (
+            client.post("/import", data={"audit": "{}", "url": "https://example.com"}).status_code
+            == 400
+        )
+        assert (
+            client.post(
+                "/import",
+                content="audit=%7B%7D&audit=%7B%7D",
+                headers={"content-type": "application/x-www-form-urlencoded"},
+            ).status_code
+            == 400
+        )
+
+
+def test_import_bounds_and_duplicate_json_keys(monkeypatch):
+    import base64
+
+    from fastapi.testclient import TestClient
+
+    from verifaudit import server
+
+    with TestClient(server.app) as client:
+        page = client.post("/import", data={"audit": '{"x":1,"x":2}'})
+        assert page.status_code == 200 and base64.b64encode(b'{"x":1,"x":2}').decode() in page.text
+        response = client.post("/api/v1/verify", json={"audit": '{"x":1,"x":2}'})
+        assert response.status_code == 400
+        monkeypatch.setattr(server, "MAX_DOCUMENT_BYTES", 8)
+        assert client.post("/import", data={"audit": " " * 9}).status_code == 413
+        monkeypatch.setattr(server, "MAX_IMPORT_BYTES", 12)
+        assert client.post("/import", data={"audit": " " * 20}).status_code == 413

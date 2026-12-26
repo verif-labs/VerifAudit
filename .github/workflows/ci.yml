@@ -25,4 +25,6 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: python -m pytest -q
+      - run: node --check verifaudit/web/app.js
+      - run: node --test tests/test_import.cjs
       - run: python -m build && python -m twine check dist/*

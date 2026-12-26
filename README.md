@@ -159,6 +159,24 @@ report with `verified: false`. There is a 16 MiB limit per file and a 20,000
 event processing limit. The web service is a local tool, not hardened for
 anonymous Internet traffic; add authentication/rate limits before hosting.
 
+
+### Import directly from a finished Parchis game
+
+Parchis can open the web verifier with the audit already selected and begin
+verification automatically. Configure `PARCHIS_VERIFAUDIT_URL` on Parchis
+to this verifier's browser-visible origin (default `http://localhost:8003`).
+The application opens a top-level browser tab and posts the documents to
+`POST /import` as `application/x-www-form-urlencoded` fields `audit` and
+optional `observed` containing the original JSON. The verifier loads the
+documents into the ordinary upload inputs and uses the same strict
+verification endpoint as a manual upload. The 16 MiB per-document limit
+still applies. It never requests an arbitrary source URL, stores the
+documents server-side, includes documents in query strings, or permits
+cross-origin access to the regular JSON verification API. The browser
+explicitly sends both documents to the configured verifier. Use HTTPS
+and rate/body-size limits on public verifier deployments.
+
+
 ## What is verified
 
 - Audit format and committed configuration; for Parchis v7, player seat order and

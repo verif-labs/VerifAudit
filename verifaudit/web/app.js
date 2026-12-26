@@ -434,3 +434,27 @@ for (const language of ["en", "es"]) {
     renderEvidence(latestReport);
   });
 }
+
+// Imported files use the exact same input and verification path as an upload.
+// No JSON in a URL, no server-side fetching, and no executable embedded data.
+const transferredAudit = $("imported-audit");
+if (transferredAudit) {
+  function loadTransferredFile(id, input, filename) {
+    const source = $(id);
+    if (!source) return false;
+    const binary = atob(source.value);
+    const bytes = new Uint8Array(binary.length);
+    for (let i=0; i<binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([bytes], filename, {type:"application/json"}));
+    $(input).files = transfer.files;
+    source.remove();
+    return true;
+  }
+  loadTransferredFile("imported-audit", "audit", "parchis-audit.json");
+  if (loadTransferredFile("imported-observed", "observed", "parchis-observations.json")) {
+    $("observed").closest("details").open = true;
+  }
+  selected();
+  $("verify-form").requestSubmit();
+}
