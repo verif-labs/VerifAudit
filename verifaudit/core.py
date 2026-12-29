@@ -1,15 +1,22 @@
 """Format dispatch and truthful, step-level verification reports."""
 
+from verifaudit.adapters.domino import FIELDS, DominoAudit
 from verifaudit.adapters.parchis import ParchisAudit
 from verifaudit.adapters.verifdices import VerifDicesAudit
 from verifaudit.document import safe_message
 
-ADAPTERS = {ParchisAudit.format: ParchisAudit, VerifDicesAudit.format: VerifDicesAudit}
+ADAPTERS = {
+    DominoAudit.format: DominoAudit,
+    ParchisAudit.format: ParchisAudit,
+    VerifDicesAudit.format: VerifDicesAudit,
+}
 
 
 def verify_document(data: dict, observed: dict | None = None) -> dict:
     """Verify an untrusted export. A valid prefix is not a completed match."""
     format_id = data.get("format") if isinstance(data, dict) else None
+    if isinstance(data, dict) and set(data) == FIELDS:
+        format_id = DominoAudit.format
     report = {
         "format": safe_message(format_id[:128]) if isinstance(format_id, str) else None,
         "verified": False,
@@ -40,7 +47,7 @@ def verify_document(data: dict, observed: dict | None = None) -> dict:
         ("format", adapter.validate_format),
         ("commitments", adapter.verify_commitments),
         ("beacons", adapter.verify_beacons),
-        ("rolls", adapter.verify_rolls),
+        ("deal" if isinstance(adapter, DominoAudit) else "rolls", adapter.verify_rolls),
     ]
     if adapter.scope == "game":
         stages.append(("game", adapter.replay))

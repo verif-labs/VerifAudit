@@ -4,7 +4,7 @@ Open-source auditing and verification toolkit for the VerifLabs ecosystem.
 
 **v0.1.0 — prototype, not independently audited.** Supports the current
 `parchis-audit-v9` export from Parchis and `verifdices-audit-v2` for arbitrary
-configured dice sessions. It uses the public
+configured dice sessions, plus Dominó v1 hands. It uses the public
 [VerifCrypto](https://github.com/verif-labs/VerifCrypto) PyPI package, not the
 private Parchis, VerifDices or VerifRand servers, their source repositories,
 API keys or databases.
@@ -296,3 +296,15 @@ python -m pytest -q
 ```
 
 CI runs on Python 3.13–3.15 and builds the Python package. License: Apache-2.0.
+
+## Dominó
+
+Upload mano.json and optionally the original compromiso.json, or run
+`verifaudit mano.json --observed compromiso.json --require-complete`.
+Both the original five-field export and domino-audit-v1 are accepted.
+The verifier checks the VerifRand receipt, Quicknet signature, VerifCards
+shuffle, round-robin deal, double-six opening, turns, legal ends, forced
+passes, empty hands, blocked hands, ties and scores. Local demos lack a proof.
+The UI numbers seats from 1. JSON indices start at 0. A valid replay cannot
+authenticate player identities or exclude a different legal history using
+the same tiles. A final audit alone cannot prove prior observation.

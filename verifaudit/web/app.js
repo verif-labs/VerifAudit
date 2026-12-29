@@ -119,6 +119,8 @@ function display(report) {
   $("format").hidden = typeof report.format !== "string";
   $("format").textContent = report.format || "";
   const valid = report.verified === true, complete = valid && report.complete === true;
+  const domino = report.format === "domino-audit-v1";
+  const names = domino ? {...labels, commitments:"VerifCards deck commitment", deal:"Shuffle and four hands of seven tiles", game:"Turns, passes, scores and winners"} : labels;
   const diceOnly = report.scope === "dice";
   $("verdict").className = "verdict" + (valid ? complete || diceOnly ? "" : " partial" : " failed");
   $("result-title").textContent = complete ? "Verified complete game" : valid ? diceOnly ? "Verified dice history" : "Verified incomplete history" : "Verification failed";
@@ -130,7 +132,7 @@ function display(report) {
   for (const check of report.checks || []) {
     const row = make("li", undefined, check.status);
     const status = {passed:["✓","Passed"],failed:["×","Failed"],not_checked:["—","Not checked"]}[check.status] || ["—","Unknown"];
-    row.append(make("span", status[0],"check-mark"),make("strong",labels[check.id] || check.id),make("span",status[1],"state"));
+    row.append(make("span", status[0],"check-mark"),make("strong",names[check.id] || check.id),make("span",status[1],"state"));
     if (check.error) row.append(make("span", check.error,"error"));
     $("checks").append(row);
   }
@@ -143,6 +145,17 @@ function display(report) {
     $("rolls").textContent = integer.format(report.roll_count);
     if (report.pending) $("result-detail").textContent += " A draw was pending.";
     if (report.observation_matched) $("result-detail").textContent += " The supplied commitment snapshot matches.";
+  }
+  if (valid && domino) {
+    const d = report.domino;
+    $("winner").textContent = d.winners.map(i => "Seat " + (i+1)).join(" / ");
+    $("rolls-label").textContent = "Moves including passes";
+    $("rolls").textContent = d.moves + " (" + d.passes + " passes)";
+    $("result-title").textContent = "Verified Dominó hand";
+    $("result-detail").textContent = "Quicknet #" + d.round + " · " + (d.blocked ? "Blocked" : "Domino") +
+      " · Remaining points by seat (1–4): " + d.scores.join(", ") + ". " +
+      (report.observation_matched ? "Saved commitment matches." : "No separate commitment supplied.") +
+      " The replay checks legality, not player identity or when the commitment was saved.";
   }
   renderEvidence(report);
   renderStatistics(valid ? report.statistics : null, report.players || [], complete, report.scope, report.roll_count);
@@ -457,6 +470,8 @@ if (transferredAudit) {
     const source = $(id);
     if (!source) return false;
     const binary = atob(source.value);
+    if (id === "imported-audit" && /"order"\s*:/.test(binary) && /"moves"\s*:/.test(binary)) filename = "mano.json";
+    if (id === "imported-observed" && $("audit").files[0]?.name === "mano.json") filename = "compromiso.json";
     const bytes = new Uint8Array(binary.length);
     for (let i=0; i<binary.length; i++) bytes[i] = binary.charCodeAt(i);
     const transfer = new DataTransfer();
