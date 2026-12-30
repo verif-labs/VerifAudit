@@ -368,22 +368,27 @@ function renderEvidence(report) {
     $("beacons-intro").textContent=t.freshBeacons;
     $("draws-intro").textContent=t.freshDraws;
   }
-  const total = evidence.dice.reduce((sum, die) => sum + die.verified_outcomes, 0);
   const count = (n, singular, plural) => integer.format(n) + " " + (n === 1 ? singular : plural);
-  const colorNames = evidenceLanguage === "es" ? {yellow:"amarillo", blue:"azul", red:"rojo", green:"verde"} : {};
-  const names = new Map(evidence.dice.map((die, i) => {
-    const player = (report.players || []).find(p => p.color === die.id);
-    return [die.id, player ? player.name + " (" + (colorNames[die.id] || die.id) + ")" : t.die + " " + (i + 1)];
-  }));
-  renderEvidenceFlow(evidence, game, perRoll, t, total, count);
+  const domino = evidence.mode === "domino";
+  const names = new Map();
+  if (!domino) {
+    const total = evidence.dice.reduce((sum, die) => sum + die.verified_outcomes, 0);
+
+    const colorNames = evidenceLanguage === "es" ? {yellow:"amarillo", blue:"azul", red:"rojo", green:"verde"} : {};
+    evidence.dice.forEach((die, i) => {
+      const player = (report.players || []).find(p => p.color === die.id);
+      names.set(die.id, player ? player.name + " (" + (colorNames[die.id] || die.id) + ")" : t.die + " " + (i + 1));
+    });
+    renderEvidenceFlow(evidence, game, perRoll, t, total, count);
+  }
   $("evidence-independent").append(make("strong", t.independentTitle), make("p", t.independent), evidenceLink(t.website, chain.website_url));
   function beaconCard(record) {
     const card = make("article", undefined, "evidence-card");
     card.append(make("h4", (record.network || chain.name)+" · "+t.round + " " + record.round),
       make("span", t.signatureValid, "evidence-passed"));
     const date = new Date(record.scheduled_at_ms);
-    card.append(make("p", t.scheduled + ": " + (Number.isFinite(date.getTime()) ? date.toISOString() : record.scheduled_at_ms)),
-      make("p", t.usedBy + ": " + record.dice.map(id => names.get(id)).join(", ") + " · " + count(record.verified_outcomes, t.oneResult, t.results)));
+    card.append(make("p", t.scheduled + ": " + (Number.isFinite(date.getTime()) ? date.toISOString() : record.scheduled_at_ms)));
+    if (!domino) card.append(make("p", t.usedBy + ": " + record.dice.map(id => names.get(id)).join(", ") + " · " + count(record.verified_outcomes, t.oneResult, t.results)));
     for(const r of record.rolls || (record.roll ? [record.roll] : [])) {
       card.append(make("p", (names.get(r.color)||"")+" · "+t.example+" #"+r.index+" → "+t.shown+": "+faceLabel(r.value),"example-face"));
       card.append(make("p", t.claimedObserved+": "+(Number.isFinite(new Date(r.observed_at_ms).getTime())?new Date(r.observed_at_ms).toISOString():r.observed_at_ms)));
@@ -422,6 +427,7 @@ function renderEvidence(report) {
     links.append(evidenceLink(t.networkInfo, network.info_url), evidenceLink(t.documentation, network.documentation_url), evidenceLink(t.website, network.website_url));
     $("chain-evidence").append(links);
   }
+  if (domino) return renderDomino(report, t, evidenceLanguage);
   for (const die of evidence.dice) {
     const card = make("article", undefined, "evidence-card");
     card.append(make("h4", names.get(die.id)), make("p", count(die.verified_outcomes, t.oneResult, t.results) + " · " + die.face_positions + " " + t.faces + " · " + (perRoll?t.exampleRound:t.round) + " " + (die.network||chain.name)+" "+die.round));

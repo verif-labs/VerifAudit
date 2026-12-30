@@ -42,3 +42,26 @@ def test_legacy_and_versioned(hand):
 def test_reject_modified(hand, change):
     change(hand)
     assert not verify_document(hand)["verified"]
+
+
+def test_explorer_replays_the_verified_deal_and_all_passes(hand):
+    evidence = verify_document(hand)["evidence"]
+    order = evidence["canonical"].copy()
+    for step in evidence["swaps"]:
+        i, j = step["i"], step["j"]
+        assert step["before"] == [order[i], order[j]]
+        order[i], order[j] = order[j], order[i]
+    assert order == hand["order"]
+    hands = [order[i::4] for i in range(4)]
+    for turn in evidence["turns"]:
+        seat = turn["seat"]
+        assert turn["before"] == hands[seat]
+        if turn["tile"]:
+            assert turn["tile"] in turn["options"][turn["side"]]
+            hands[seat].remove(turn["tile"])
+        else:
+            assert not any(turn["options"].values())
+        assert turn["after"] == hands[seat]
+    assert hands == evidence["remaining"]
+    hand["result"]["scores"] = []
+    assert verify_document(hand)["evidence"] is None

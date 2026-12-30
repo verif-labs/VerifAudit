@@ -6,6 +6,8 @@ import re
 
 from verifcrypto.protocol import DrawRequest, Proof, sample_integer, verify_proof, verify_receipt
 
+from verifaudit.evidence import network_metadata
+
 CARDS = [str(a) + str(b) for a in range(7) for b in range(a, 7)]
 FIELDS = {"secret", "proof", "order", "moves", "result"}
 
@@ -66,9 +68,12 @@ class DominoAudit:
         seed = bytes.fromhex(
             digest("shuffle-v1", self.public, self.data["secret"], self.proof.beacon.randomness)
         )
+        self.seed = seed.hex()
+        self.swaps = []
         order = CARDS.copy()
         for i in range(27, 0, -1):
             j = sample_integer(0, i, seed + i.to_bytes(8, "big"))
+            self.swaps.append({"i": i, "j": j, "before": [order[i], order[j]]})
             order[i], order[j] = order[j], order[i]
         if order != self.data["order"]:
             raise ValueError("Tile order differs from the verified shuffle")
@@ -76,6 +81,7 @@ class DominoAudit:
 
     def replay(self):
         turn = next(i for i, h in enumerate(self.hands) if "66" in h)
+        self.turns = []
         ends = []
         passes = 0
         finished = False
@@ -87,6 +93,22 @@ class DominoAudit:
             hand = self.hands[turn]
             if type(player) is not int or player != turn or not isinstance(tile, str):
                 raise ValueError(error)
+            options = (
+                {"L": [], "R": ["66"]}
+                if not ends
+                else {
+                    side: [c for c in hand if end in c]
+                    for side, end in zip(("L", "R"), ends, strict=True)
+                }
+            )
+            step = {
+                "seat": turn,
+                "tile": tile,
+                "side": side,
+                "before": hand.copy(),
+                "ends": ends.copy(),
+                "options": options,
+            }
             if not tile:
                 if side != "" or not ends or any(e in c for e in ends for c in hand):
                     raise ValueError(error)
@@ -105,6 +127,9 @@ class DominoAudit:
                     ends[index] = tile[1 - tile.index(ends[index])]
                 hand.remove(tile)
                 passes = 0
+            self.turns.append(
+                {**step, "after": hand.copy(), "new_ends": ends.copy(), "passes": passes}
+            )
             finished = not hand or passes == 4
             if not finished:
                 turn = (turn + 1) % 4
@@ -118,9 +143,36 @@ class DominoAudit:
         ):
             raise ValueError("Incorrect scores, winners or ending")
 
+    def evidence(self):
+        receipt = self.proof.receipt
+        chain = network_metadata(receipt.chain_hash)
+        path = f"{receipt.chain_hash}/public/{receipt.request.round}"
+        return {
+            "mode": "domino",
+            "chain": chain,
+            "beacons": [
+                {
+                    **self.proof.beacon.model_dump(),
+                    "scheduled_at_ms": receipt.scheduled_at_ms,
+                    "url": "https://api.drand.sh/" + path,
+                    "mirror_url": "https://drand.cloudflare.com/" + path,
+                }
+            ],
+            "receipt": receipt.model_dump(),
+            "result": self.proof.result,
+            "secret": self.data["secret"],
+            "seed": self.seed,
+            "swaps": self.swaps,
+            "canonical": CARDS.copy(),
+            "order": self.data["order"].copy(),
+            "remaining": self.hands,
+            "turns": self.turns,
+        }
+
     def summary(self):
         return {
             "complete": True,
+            "evidence": self.evidence(),
             "winner": self.result["winners"][0] if len(self.result["winners"]) == 1 else None,
             "domino": {
                 **self.result,
